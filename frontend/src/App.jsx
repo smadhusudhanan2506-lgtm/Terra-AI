@@ -25,7 +25,8 @@ import {
   Square,
   X,
   Mic,
-  MicOff
+  MicOff,
+  Menu
 } from 'lucide-react';
 import TerraVoiceCore from './components/TerraVoiceCore';
 
@@ -130,6 +131,7 @@ const SUGGESTION_CHIPS = [
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState('home'); // 'home', 'chat', 'voice', 'tools', 'system', 'settings', 'about'
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState('10:45 PM');
   const [currentDate, setCurrentDate] = useState('Nov 26, 2026');
 
@@ -492,18 +494,12 @@ export default function App() {
   };
 
   return (
-    <div
-      style={{
-        width: '100vw',
-        height: '100vh',
-        position: 'relative',
-        display: 'flex',
-        padding: '16px 20px',
-        boxSizing: 'border-box',
-        background: 'radial-gradient(circle at 50% 45%, #18052e 0%, #0c0218 45%, #030008 100%)',
-        overflow: 'hidden'
-      }}
-    >
+    <div className="terra-root">
+      {/* Mobile Sidebar Backdrop */}
+      <div
+        className={`terra-mobile-backdrop ${mobileMenuOpen ? 'open' : ''}`}
+        onClick={() => setMobileMenuOpen(false)}
+      />
       {/* Animated Flowing Cosmic Silk Ribbons at bottom (Pure Vector SVG - No Image Artifacts) */}
       <div
         style={{
@@ -551,21 +547,9 @@ export default function App() {
       </div>
 
         {/* ========================================================
-            LEFT SIDEBAR (Pure Native Glassmorphic Panel)
+            LEFT SIDEBAR (Pure Native Glassmorphic Panel + Mobile Drawer)
         ======================================================== */}
-        <aside
-          className="neon-panel"
-          style={{
-            width: '215px',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            padding: '18px 14px',
-            zIndex: 10,
-            marginRight: '16px',
-            flexShrink: 0
-          }}
-        >
+        <aside className={`neon-panel terra-sidebar ${mobileMenuOpen ? 'open' : ''}`}>
           {/* Top Brand Logo: Infinity Symbol + Terra */}
           <div style={{ textAlign: 'center', marginTop: '4px' }}>
             <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '4px', marginBottom: '4px' }}>
@@ -618,7 +602,10 @@ export default function App() {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setCurrentPage(item.id)}
+                  onClick={() => {
+                    setCurrentPage(item.id);
+                    setMobileMenuOpen(false);
+                  }}
                   className={isActive ? 'neon-nav-active' : ''}
                   style={{
                     width: '100%',
@@ -704,40 +691,42 @@ export default function App() {
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', zIndex: 10, minWidth: 0 }}>
           
           {/* Top Bar (Online Capsule & Time/Date Capsule) */}
-          <header
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              height: '40px',
-              marginBottom: '10px'
-            }}
-          >
-            {/* Left Capsule: Online Status */}
-            <div
-              className="neon-capsule"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px',
-                padding: '6px 18px',
-                height: '36px'
-              }}
-            >
+          <header className="terra-header">
+            {/* Left Capsule: Mobile Menu + Online Status */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                className="terra-mobile-menu-btn"
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                aria-label="Toggle navigation menu"
+              >
+                <Menu size={17} />
+              </button>
               <div
-                className="online-dot"
+                className="neon-capsule"
                 style={{
-                  width: '9px',
-                  height: '9px',
-                  borderRadius: '50%',
-                  backgroundColor: '#22c55e'
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '6px 14px',
+                  height: '36px'
                 }}
-              />
-              <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#4ade80' }}>Online</span>
-              <span style={{ color: 'rgba(168, 85, 247, 0.6)' }}>|</span>
-              <span style={{ fontSize: '12px', color: '#f5d0fe' }}>
-                {isSpeaking ? 'Speaking...' : isListening ? 'Listening...' : 'Ready to assist...'}
-              </span>
+              >
+                <div
+                  className="online-dot"
+                  style={{
+                    width: '9px',
+                    height: '9px',
+                    borderRadius: '50%',
+                    backgroundColor: '#22c55e'
+                  }}
+                />
+                <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#4ade80' }}>Online</span>
+                <span className="terra-status-subtext" style={{ color: 'rgba(168, 85, 247, 0.6)' }}>|</span>
+                <span className="terra-status-subtext" style={{ fontSize: '12px', color: '#f5d0fe' }}>
+                  {isSpeaking ? 'Speaking...' : isListening ? 'Listening...' : 'Ready to assist...'}
+                </span>
+              </div>
             </div>
 
             {/* Right Capsule: Time, Date & Window Controls */}
@@ -746,20 +735,20 @@ export default function App() {
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '12px',
-                padding: '6px 18px',
+                gap: '10px',
+                padding: '6px 14px',
                 height: '36px'
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#ffffff', fontSize: '12.5px', fontWeight: '600' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#ffffff', fontSize: '12px', fontWeight: '600' }}>
                 <Clock size={14} color="#e9d5ff" />
                 <span>{currentTime}</span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#ffffff', fontSize: '12.5px', fontWeight: '500' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#ffffff', fontSize: '12px', fontWeight: '500' }}>
                 <span style={{ fontSize: '13px' }}>📅</span>
                 <span>{currentDate}</span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#c084fc', marginLeft: '4px' }}>
+              <div className="terra-window-controls" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#c084fc', marginLeft: '4px' }}>
                 <Minus size={13} style={{ cursor: 'pointer' }} onClick={() => playVoiceResponse("Terra minimized")} />
                 <Square size={11} style={{ cursor: 'pointer' }} onClick={toggleFullscreen} title="Toggle Fullscreen" />
                 <X size={13} style={{ cursor: 'pointer' }} onClick={() => playVoiceResponse("Terra active in background")} />
@@ -771,7 +760,7 @@ export default function App() {
               VIEW 1: HOME (Exact match to User Image 1)
           ======================================================== */}
           {currentPage === 'home' && (
-            <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 310px', gap: '14px', minHeight: 0 }}>
+            <div className="terra-home-grid">
               
               {/* Center Advanced Voice Listening Core — ChatGPT / Gemini Style (Living 3D WebGL Element) */}
               <div
@@ -800,7 +789,7 @@ export default function App() {
               </div>
 
               {/* Right Column: System Status + Quick Actions Cards */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', justifyContent: 'center' }}>
+              <div className="terra-right-cards">
                 
                 {/* Card 1: System Status */}
                 <div className="neon-panel" style={{ padding: '16px 18px' }}>
@@ -1015,11 +1004,11 @@ export default function App() {
                 {chatMessages.map((msg, i) => (
                   <div
                     key={i}
+                    className="terra-chat-bubble"
                     style={{
                       display: 'flex',
                       flexDirection: 'column',
-                      alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                      maxWidth: '75%'
+                      alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start'
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>

@@ -419,12 +419,16 @@ export default function TerraVoiceCore({
       {/* Voice Controls: Language Selector + 5-Second Demo Preview */}
       <div
         style={{
-          position: 'absolute',
-          top: '6px',
+          position: 'relative',
+          marginBottom: '4px',
           zIndex: 30,
           display: 'flex',
           alignItems: 'center',
-          gap: '10px'
+          justifyContent: 'center',
+          flexWrap: 'wrap',
+          gap: '8px',
+          width: '100%',
+          padding: '0 8px'
         }}
       >
         {/* Real-time Voice Language Selector */}
@@ -508,8 +512,8 @@ export default function TerraVoiceCore({
       <div
         style={{
           position: 'relative',
-          width: '360px',
-          height: '360px',
+          width: 'min(340px, 76vw)',
+          height: 'min(340px, 76vw)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -522,8 +526,8 @@ export default function TerraVoiceCore({
           ref={canvasRef}
           style={{
             position: 'absolute',
-            width: '360px',
-            height: '360px',
+            width: '100%',
+            height: '100%',
             pointerEvents: 'none',
             zIndex: 5,
             filter: `drop-shadow(0 0 ${20 + amplitude * 35}px rgba(168, 85, 247, ${0.6 + amplitude * 0.4}))`
@@ -691,14 +695,14 @@ export default function TerraVoiceCore({
           alignItems: 'center',
           justifyContent: 'space-between',
           width: '100%',
-          maxWidth: '580px',
-          padding: '0 12px',
+          maxWidth: 'min(580px, 94vw)',
+          padding: '0 8px',
           zIndex: 8,
           pointerEvents: 'none'
         }}
       >
         {/* Left Cluster (14 Bars) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
           {leftBars.map((h, i) => {
             const isReactive = effectiveState === 'listening' || isDemoRunning;
             const barH = isReactive ? h : 8 + Math.sin(Date.now() * 0.003 + i) * 12;
@@ -726,10 +730,10 @@ export default function TerraVoiceCore({
         </div>
 
         {/* Center Gap for the 3D Orb */}
-        <div style={{ width: '110px' }} />
+        <div style={{ width: 'min(110px, 22vw)' }} />
 
         {/* Right Cluster (14 Bars) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
           {rightBars.map((h, i) => {
             const isReactive = effectiveState === 'listening' || isDemoRunning;
             const barH = isReactive ? h : 8 + Math.sin(Date.now() * 0.003 + (14 - i)) * 12;
