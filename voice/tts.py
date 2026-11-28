@@ -44,6 +44,8 @@ EMOJI_PATTERN = re.compile(
 # Comprehensive Tanglish conversational phrases mapped to authentic spoken Tamil script
 PHRASE_MAPPINGS = [
     # Common conversational phrases
+    (re.compile(r"\bsuper\s*aa\b", re.I), "சூப்பரா"),
+    (re.compile(r"\bsuper\s*ah\b", re.I), "சூப்பரா"),
     (re.compile(r"\bepdi\s*iruka\b", re.I), "எப்படி இருக்க"),
     (re.compile(r"\bnalla\s*iruken\s*da\b", re.I), "நல்லா இருக்கேன் டா"),
     (re.compile(r"\bnalla\s*irukken\s*da\b", re.I), "நல்லா இருக்கேன் டா"),
@@ -94,7 +96,7 @@ PHRASE_MAPPINGS = [
 # Vocabulary transliteration dictionary for individual words in Tanglish
 WORD_TRANSLITERATION = {
     "epdi": "எப்படி", "eppadi": "எப்படி",
-    "iruka": "இருக்க", "irukkeenga": "இருக்கீங்க", "iruken": "இருக்கேன்", "irukken": "இருக்கேன்",
+    "iruka": "இருக்க", "irukkeenga": "இருக்கீங்க", "irukeenga": "இருக்கீங்க", "iruken": "இருக்கேன்", "irukken": "இருக்கேன்",
     "iruku": "இருக்கு", "irukku": "இருக்கு",
     "nalla": "நல்லா", "nallada": "நல்லா",
     "da": "டா", "di": "டி", "pa": "ப்பா", "paa": "ப்பா", "thala": "தலை", "machan": "மச்சான்",
@@ -215,8 +217,8 @@ class TerraVoiceTTS:
         Translates Tanglish phrases and words into authentic Tamil script phonetics
         so ta-IN-PallaviNeural pronounces them with native human Tamil fluency.
         """
-        # Step 1: Replace known phrases
-        converted = text
+        # Step 1: Normalize missing spaces after commas and replace known phrases
+        converted = re.sub(r",([^\s])", r", \1", text)
         for pattern, replacement in PHRASE_MAPPINGS:
             converted = pattern.sub(replacement, converted)
 
@@ -269,18 +271,28 @@ class TerraVoiceTTS:
             spoken_text = raw_text
             voice = self.voice_en
 
-        # Tune Tamil/Tanglish prosody for warmer, friendlier, clearer articulation
+        # Tune Tamil/Tanglish & English prosody for a warm, girlish, friendly, clear voice
         rate = modulation["rate"]
         pitch = modulation["pitch"]
         if voice == self.voice_ta:
             if modulation["emotion"] in ("happy", "sweet", "playful"):
                 rate = "-1%"
-                pitch = "+4Hz"
+                pitch = "+5Hz"
             elif modulation["emotion"] in ("caring", "calm"):
                 rate = "-5%"
-                pitch = "+2Hz"
+                pitch = "+3Hz"
             else:
                 rate = "-3%"
+                pitch = "+4Hz"
+        else:
+            if modulation["emotion"] in ("happy", "sweet", "playful"):
+                rate = "+0%"
+                pitch = "+4Hz"
+            elif modulation["emotion"] in ("caring", "calm"):
+                rate = "-3%"
+                pitch = "+2Hz"
+            else:
+                rate = "-1%"
                 pitch = "+3Hz"
 
         # 4. Completely strip all emojis and symbols from spoken audio
