@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional
 
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
-SETTINGS_FILE = PROJECT_ROOT / "personality" / "companion_settings.json"
+SETTINGS_FILE = Path("/tmp/terra_companion_settings.json") if os.environ.get("VERCEL") else (PROJECT_ROOT / "personality" / "companion_settings.json")
 
 # =====================================================================
 # 1. PERMANENT FEMALE COMPANION SYSTEM PROMPT (THE CORE ENGINE)

@@ -24,8 +24,8 @@ from typing import Optional, Dict, Any, List
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 sys.path.insert(0, str(PROJECT_ROOT))
 
-SAMPLES_DIR = PROJECT_ROOT / "voice" / "custom_samples"
-PROFILES_FILE = PROJECT_ROOT / "voice" / "speaker_profiles.json"
+SAMPLES_DIR = Path("/tmp/terra_custom_samples") if os.environ.get("VERCEL") else (PROJECT_ROOT / "voice" / "custom_samples")
+PROFILES_FILE = Path("/tmp/terra_speaker_profiles.json") if os.environ.get("VERCEL") else (PROJECT_ROOT / "voice" / "speaker_profiles.json")
 
 class VoiceCloner:
     """

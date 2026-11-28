@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Optional, Dict, Any, Tuple
 
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
-CACHE_DIR = PROJECT_ROOT / "voice" / "cache"
+CACHE_DIR = Path("/tmp/terra_stt_cache") if os.environ.get("VERCEL") else (PROJECT_ROOT / "voice" / "cache")
 
 try:
     import sounddevice as sd
