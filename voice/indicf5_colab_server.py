@@ -25,6 +25,7 @@ def get_model():
         _model = AutoModel.from_pretrained(
             "ai4bharat/IndicF5",
             trust_remote_code=True,
+            low_cpu_mem_usage=False,
             token=token,
         )
     return _model
