@@ -11,6 +11,12 @@ from datasets import Dataset
 
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 PROCESSED_DATA_PATH = PROJECT_ROOT / "datasets" / "processed" / "terra_conversations_clean.jsonl"
+BESTIE_1008_PATH = PROJECT_ROOT / "datasets" / "raw" / "terra_bestie_1008_multilingual.jsonl"
+TRAIN_1008_PATH = PROJECT_ROOT / "datasets" / "processed" / "terra_bestie_train.jsonl"
+EVAL_1008_PATH = PROJECT_ROOT / "datasets" / "processed" / "terra_bestie_eval.jsonl"
+SHAREGPT_TRAIN_PATH = PROJECT_ROOT / "datasets" / "processed" / "terra_bestie_train_sharegpt.json"
+SHAREGPT_EVAL_PATH = PROJECT_ROOT / "datasets" / "processed" / "terra_bestie_eval_sharegpt.json"
+ALPACA_TRAIN_PATH = PROJECT_ROOT / "datasets" / "processed" / "terra_bestie_train_alpaca.json"
 MULTILINGUAL_600_PATH = PROJECT_ROOT / "datasets" / "raw" / "terra_multilingual_conversation_600.jsonl"
 TRAIN_600_PATH = PROJECT_ROOT / "datasets" / "processed" / "terra_600_train.jsonl"
 EVAL_600_PATH = PROJECT_ROOT / "datasets" / "processed" / "terra_600_eval_unseen.jsonl"
@@ -89,15 +95,76 @@ def _to_chatml_row(record: dict) -> dict:
     }
 
 
-def prepare_dataset_splits(val_ratio: float = 0.15) -> Dict[str, Dataset]:
+def _export_sharegpt(records: list, out_path: Path):
+    formatted = []
+    for idx, r in enumerate(records):
+        conversations = []
+        for msg in r["messages"]:
+            conversations.append({
+                "from": "human" if msg["role"] == "user" else "gpt",
+                "value": msg["content"]
+            })
+        formatted.append({
+            "id": f"terra_bestie_{idx:05d}",
+            "language": r.get("language", "en"),
+            "category": r.get("category", "casual"),
+            "conversations": conversations
+        })
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(formatted, f, ensure_ascii=False, indent=2)
+
+
+def _export_alpaca(records: list, out_path: Path):
+    formatted = []
+    for r in records:
+        msgs = r.get("messages", [])
+        if len(msgs) >= 2:
+            formatted.append({
+                "instruction": msgs[0]["content"],
+                "input": "",
+                "output": msgs[1]["content"],
+                "language": r.get("language", "en"),
+                "category": r.get("category", "casual")
+            })
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(formatted, f, ensure_ascii=False, indent=2)
+
+
+def prepare_dataset_splits(val_ratio: float = 0.25) -> Dict[str, Any]:
     """
-    Loads the 600-example multilingual dataset (and existing cleaned dataset if present),
-    creates stratified train/unseen-eval JSONL files, formats into Qwen2.5 ChatML,
-    and saves HuggingFace DatasetDict to disk.
+    Loads the 1008-example multilingual dataset (and fallback datasets if present),
+    creates stratified train/unseen-eval JSONL files, formats into ShareGPT & Alpaca,
+    and returns split statistics.
     """
     train_records, eval_records = [], []
 
-    if MULTILINGUAL_600_PATH.exists():
+    if BESTIE_1008_PATH.exists():
+        print(f"[*] Loading 1008-example multilingual bestie dataset: {BESTIE_1008_PATH}")
+        b_records = []
+        with open(BESTIE_1008_PATH, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    b_records.append(json.loads(line.strip()))
+
+        b_train, b_eval = _stratified_split(b_records, val_ratio=val_ratio, seed=42)
+        TRAIN_1008_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with open(TRAIN_1008_PATH, "w", encoding="utf-8") as tf:
+            for r in b_train:
+                tf.write(json.dumps(r, ensure_ascii=False) + "\n")
+        with open(EVAL_1008_PATH, "w", encoding="utf-8") as ef:
+            for r in b_eval:
+                ef.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+        _export_sharegpt(b_train, SHAREGPT_TRAIN_PATH)
+        _export_sharegpt(b_eval, SHAREGPT_EVAL_PATH)
+        _export_alpaca(b_train, ALPACA_TRAIN_PATH)
+
+        print(f"[+] Saved stratified 1008-dataset splits: train={len(b_train)}, unseen_eval={len(b_eval)}")
+        train_records.extend(b_train)
+        eval_records.extend(b_eval)
+    elif MULTILINGUAL_600_PATH.exists():
         print(f"[*] Loading 600-example multilingual dataset: {MULTILINGUAL_600_PATH}")
         m_records = []
         with open(MULTILINGUAL_600_PATH, "r", encoding="utf-8") as f:

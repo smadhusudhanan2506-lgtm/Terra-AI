@@ -124,9 +124,14 @@ class ChatResponse(BaseModel):
 
 
 class MemoryItem(BaseModel):
-    key: str
-    value: str
-    category: Optional[str] = "preference"
+    key: str = Field(..., min_length=1, max_length=100)
+    value: str = Field(..., min_length=1, max_length=1000)
+    category: Optional[str] = Field("preference", max_length=50)
+
+
+class MemoryUpdateItem(BaseModel):
+    value: str = Field(..., min_length=1, max_length=1000)
+    category: Optional[str] = Field(None, max_length=50)
 
 
 class KnowledgeSearchRequest(BaseModel):
@@ -288,6 +293,14 @@ def get_memories(category: Optional[str] = None):
     """Retrieve all stored user preferences and facts."""
     return memory_store.get_all_memories(category=category)
 
+@app.get("/api/memory/{memory_id}", tags=["Memory"])
+def get_memory_by_id(memory_id: int):
+    """Retrieve a single stored memory by ID."""
+    mem = memory_store.get_memory_by_id(memory_id)
+    if not mem:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return mem
+
 @app.get("/api/memory/search", tags=["Memory"])
 def search_memory(q: str):
     """Search across conversation history and stored preferences."""
@@ -295,9 +308,32 @@ def search_memory(q: str):
 
 @app.post("/api/memory", tags=["Memory"])
 def create_or_update_memory(item: MemoryItem):
-    """Set or update a persistent user preference."""
-    saved = memory_store.set_memory(item.key, item.value, category=item.category)
+    """Set or update a persistent user preference, rejecting sensitive credentials."""
+    if memory_store.is_sensitive_data(item.key, item.value):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot store sensitive credentials, passwords, tokens, API keys, or private identifiers."
+        )
+    saved = memory_store.set_memory(item.key, item.value, category=item.category or "preference")
+    if not saved:
+        raise HTTPException(status_code=400, detail="Failed to save memory due to policy constraint.")
     return {"status": "saved", "memory": saved}
+
+@app.put("/api/memory/{memory_id}", tags=["Memory"])
+def update_memory(memory_id: int, item: MemoryUpdateItem):
+    """Edit or update an existing stored memory by ID."""
+    mem = memory_store.get_memory_by_id(memory_id)
+    if not mem:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    if memory_store.is_sensitive_data(mem["key"], item.value):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot store sensitive credentials, passwords, tokens, API keys, or private identifiers."
+        )
+    updated = memory_store.update_memory(memory_id, item.value, category=item.category)
+    if not updated:
+        raise HTTPException(status_code=400, detail="Failed to update memory.")
+    return {"status": "updated", "memory": updated}
 
 @app.delete("/api/memory/{memory_id}", tags=["Memory"])
 def delete_memory(memory_id: int):

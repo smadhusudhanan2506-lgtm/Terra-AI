@@ -143,7 +143,43 @@ class MemoryStore:
 
     # --- Long-Term Memories & Preferences CRUD ---
 
-    def set_memory(self, key: str, value: str, category: str = "preference") -> Dict[str, Any]:
+    @staticmethod
+    def is_sensitive_data(key: str, value: str) -> bool:
+        """
+        Detects API keys, passwords, OTPs, auth tokens, secrets, or financial data.
+        Returns True if the content looks sensitive and MUST NOT be persisted.
+        """
+        combined = f"{key} {value}".lower()
+        # 1. Obvious credential keywords
+        sensitive_keywords = [
+            "password", "passwd", "secret", "secret_key", "api_key", "apikey", "access_token",
+            "refresh_token", "private_key", "token", "otp", "pin_number", "cvv", "credit_card",
+            "debit_card", "ssn", "aadhaar", "bearer "
+        ]
+        if any(kw in combined for kw in sensitive_keywords):
+            return True
+
+        # 2. Key patterns (OpenAI, Groq, Google, AWS, GitHub tokens)
+        key_patterns = [
+            r"gsk_[a-zA-Z0-9]{15,}",             # Groq API key
+            r"sk-[a-zA-Z0-9_-]{15,}",            # OpenAI API key / project key
+            r"AIza[0-9A-Za-z-_]{35}",            # Google API key
+            r"ghp_[a-zA-Z0-9]{36}",              # GitHub Personal Access Token
+            r"AKIA[0-9A-Z]{16}",                 # AWS Access Key
+            r"\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b", # Credit card pattern
+            r"\b\d{6}\b",                        # 6-digit OTP pattern
+        ]
+        for pat in key_patterns:
+            if re.search(pat, value):
+                return True
+
+        return False
+
+    def set_memory(self, key: str, value: str, category: str = "preference") -> Optional[Dict[str, Any]]:
+        """Stores or updates a persistent user preference, rejecting sensitive credentials."""
+        if self.is_sensitive_data(key, value):
+            return None
+
         with self._get_connection() as conn:
             conn.execute("""
             INSERT INTO user_memories (key, value, category, updated_at) 
@@ -155,6 +191,33 @@ class MemoryStore:
             """, (key.strip().lower(), value.strip(), category))
             conn.commit()
             return self.get_memory(key)
+
+    def get_memory_by_id(self, memory_id: int) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.execute("SELECT * FROM user_memories WHERE id = ?", (memory_id,))
+            row = cursor.fetchone()
+            if row:
+                return dict(row)
+        return None
+
+    def update_memory(self, memory_id: int, value: str, category: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Updates a stored memory value and optional category by ID."""
+        mem = self.get_memory_by_id(memory_id)
+        if not mem:
+            return None
+        
+        cat = category or mem["category"]
+        if self.is_sensitive_data(mem["key"], value):
+            return None
+
+        with self._get_connection() as conn:
+            conn.execute("""
+            UPDATE user_memories 
+            SET value = ?, category = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """, (value.strip(), cat, memory_id))
+            conn.commit()
+            return self.get_memory_by_id(memory_id)
 
     def get_memory(self, key: str) -> Optional[Dict[str, Any]]:
         with self._get_connection() as conn:
@@ -189,12 +252,18 @@ class MemoryStore:
     def auto_extract_and_save(self, user_message: str):
         """
         Extracts preferences like name, hobbies, profession, projects, languages.
+        Strictly rejects transient or sensitive information.
         """
+        # Block extraction if message contains sensitive markers
+        if self.is_sensitive_data("auto", user_message):
+            return
+
         # Name detection: "my name is X", "call me X", "en peru X"
         name_match = re.search(r"(?:my name is|call me|en peru|ennoda peru)\s+([A-Za-z]+)", user_message, re.IGNORECASE)
         if name_match:
             name = name_match.group(1).capitalize()
-            self.set_memory("user_name", name, category="identity")
+            if len(name) <= 30 and name.lower() not in ("terra", "bot", "ai"):
+                self.set_memory("user_name", name, category="identity")
 
         # Project detection: "I am working on X", "my project is X"
         project_match = re.search(r"(?:working on|building|developing|my project is)\s+([A-Za-z0-9\s\-]+?)(?:\.|$|,|and)", user_message, re.IGNORECASE)
@@ -203,12 +272,38 @@ class MemoryStore:
             if len(proj) > 2 and len(proj) < 50:
                 self.set_memory("current_project", proj, category="project")
 
-        # Favorite food/drink: "my favorite X is Y", "I love X"
+        # Favorite food/drink/hobby: "my favorite X is Y", "I love X"
         fav_match = re.search(r"(?:my favorite|i love|enaku romba pudikum)\s+([A-Za-z0-9\s]+?)(?:\.|$|,)", user_message, re.IGNORECASE)
         if fav_match:
             fav = fav_match.group(1).strip()
-            if len(fav) > 2 and len(fav) < 40:
+            if len(fav) > 2 and len(fav) < 40 and not any(w in fav.lower() for w in ("you", "terra", "chat")):
                 self.set_memory("favorite_thing", fav, category="preference")
+
+    def get_relevant_memories(self, user_query: str, limit: int = 4) -> List[Dict[str, Any]]:
+        """
+        Retrieves memories relevant to the user query based on keyword overlap or category.
+        """
+        memories = self.get_all_memories()
+        if not memories:
+            return []
+
+        q_lower = user_query.lower()
+        scored = []
+        for m in memories:
+            score = 0
+            key_words = m["key"].replace("_", " ").split()
+            val_words = m["value"].lower().split()
+            for kw in key_words:
+                if kw in q_lower:
+                    score += 2
+            for vw in val_words:
+                if len(vw) > 3 and vw in q_lower:
+                    score += 1
+            if score > 0:
+                scored.append((score, m))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [item[1] for item in scored[:limit]]
 
     def get_memory_context_prompt(self, user_query: Optional[str] = None) -> str:
         """
@@ -216,16 +311,23 @@ class MemoryStore:
         Only injected when the user asks about themselves, their project, or memories,
         preventing out-of-context facts from polluting casual conversations.
         """
-        # If user query is provided, check if it's relevant to stored memory
         if user_query:
             query_lower = user_query.lower()
             relevant_keywords = [
-                "who am i", "my name", "en peru", "remember me", "know me", 
+                "who am i", "who i am", "my name", "en peru", "remember", "know me", 
                 "my project", "working on", "airo", "favorite", "editor", 
-                "do you know", "what am i", "ennai pathi", "ennoda project"
+                "do you know", "what am i", "about me", "ennai pathi", "ennoda project"
             ]
-            if not any(k in query_lower for k in relevant_keywords):
-                return ""
+            is_relevant_query = any(k in query_lower for k in relevant_keywords)
+            if not is_relevant_query:
+                # Check if specific memories match the query
+                rel = self.get_relevant_memories(user_query, limit=3)
+                if not rel:
+                    return ""
+                lines = ["\n[RELEVANT USER CONTEXT (Reference naturally ONLY if contextually helpful)] :"]
+                for m in rel:
+                    lines.append(f"- {m['key'].replace('_', ' ').title()}: {m['value']}")
+                return "\n".join(lines)
 
         memories = self.get_all_memories()
         if not memories:

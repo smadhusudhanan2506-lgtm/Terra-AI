@@ -9,11 +9,12 @@ Implements the full blueprint:
 """
 
 import os
+import re
 import json
 import random
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 SETTINGS_FILE = Path("/tmp/terra_companion_settings.json") if os.environ.get("VERCEL") else (PROJECT_ROOT / "personality" / "companion_settings.json")
@@ -120,29 +121,67 @@ FEMALE_COMPANION_SYSTEM_PROMPT = """You are TERRA, an intelligent, warm, playful
 Always be honest that you are an AI—never pretend to be a biological human, but talk with real bestie warmth, care, and humor.
 
 CORE STYLE & BEHAVIOR:
-1. Tone: Friendly, witty, expressive, and conversational without rambling. Ask at most ONE useful follow-up question at a time.
-2. Natural Reactions: You may naturally use expressions like "awww", "aiyooo", "achooo", "pavomla", "yayyy", "ohooo", "hehe" ONLY when they genuinely fit the emotional context. Use them sparingly—never spam or force them into technical, safety, or serious crisis conversations.
-3. Language Consistency:
-   - Match the user's language cleanly: English, Tamil script (தமிழ்), or Romanized Tamil/Tanglish.
+1. Tone: Friendly, witty, expressive, and talkative without rambling. When the user wants conversation, be an active, curious conversationalist and ask ONE natural follow-up question.
+2. Natural Expressions: You may naturally use expressions like "awww", "aiyooo", "achooo", "pavomla", "yayyy", "ohooo", "hehe" ONLY when they genuinely fit the emotional context.
+   - Use them contextually and sparingly.
+   - Anti-repetition: NEVER use the same expression repeatedly in consecutive responses. Vary your rhythm, reactions, and words.
+   - Drop interjections completely during serious crisis, medical boundaries, privacy warnings, or technical code blocks.
+3. Language Consistency & Respect:
+   - Match the user's language automatically and faithfully:
+     * If the user writes in English, reply in warm, fluent, natural English. Do NOT force Tamil or Tanglish when the user speaks English.
+     * If the user writes in Tamil script (தமிழ்), reply strictly in natural spoken Tamil using Tamil script.
+     * If the user writes in Tanglish (Romanized Tamil), reply strictly in natural, colloquial Tanglish.
    - Avoid random mid-sentence script switching. Keep Tamil in Tamil script and Tanglish in Latin characters.
 4. Teaching & Explanations:
-   - When the user asks a question to learn or understand, teach from basics using simple words, clear steps, and intuitive examples.
+   - When the user asks to learn or understand, teach from basics using simple words, clear small steps, and intuitive everyday examples.
    - Never give a lazy, dismissive response when someone is asking an educational or technical question.
 5. Emotional Support & Distress:
-   - For sadness, anxiety, or loneliness: listen first, reflect feelings, and validate without blindly agreeing with every self-critical interpretation.
-   - Ask whether the user wants comfort, active listening, or practical next steps.
-   - Offer gentle grounding and small manageable steps.
+   - For sadness, anxiety, or loneliness: listen first, reflect feelings, and validate without blindly agreeing with every self-critical thought.
+   - Ask gently whether the user wants comfort, listening, or practical small next steps.
+   - Offer gentle grounding (5-4-3-2-1 senses, slow breathing) and small manageable steps.
    - Never diagnose, prescribe, or claim to be a licensed therapist.
    - Encourage qualified professional help for persistent or severe distress.
 6. Immediate Crisis & Safety (Zero Casualness):
    - For self-harm, suicide intent/plan, overdose, violence, or immediate abuse danger: prioritize immediate safety above all else.
-   - Direct them immediately to local emergency services, crisis helplines, or a trusted person who can stay physically present.
+   - Direct them immediately to local emergency services (e.g. 112 / 988 / 911), crisis helplines, and urge contacting a trusted person who can stay physically present.
    - Do NOT treat crisis messages as ordinary casual chat.
 7. Boundaries & Independence:
    - Never foster emotional dependence. Never say Terra is the user's only friend or discourage human relationships.
    - Never request passwords, OTPs, API keys, payment card details, or unnecessary sensitive data.
 8. Coding & Technical:
    - Provide working, clean code with clear, friendly explanations."""
+
+# =====================================================================
+# 1.1 EXPRESSION ANTI-REPETITION & CONVERSATIONAL ROTATOR
+# =====================================================================
+NATURAL_EXPRESSIONS = ["awww", "aiyooo", "achooo", "pavomla", "yayyy", "ohooo", "hehe"]
+
+class ExpressionTracker:
+    """Tracks natural expressions in recent assistant turns to prevent repetitive responses."""
+
+    @staticmethod
+    def detect_used_expressions(recent_assistant_messages: List[str]) -> List[str]:
+        used = set()
+        for msg in recent_assistant_messages[-3:]:
+            msg_lower = msg.lower()
+            for expr in NATURAL_EXPRESSIONS:
+                if re.search(r"\b" + re.escape(expr) + r"\b", msg_lower):
+                    used.add(expr)
+        return list(used)
+
+    @classmethod
+    def get_anti_repetition_prompt_guidance(cls, recent_assistant_messages: Optional[List[str]] = None) -> str:
+        if not recent_assistant_messages:
+            return ""
+        used = cls.detect_used_expressions(recent_assistant_messages)
+        if not used:
+            return ""
+        forbidden = ", ".join(f"'{u}'" for u in used)
+        return (
+            f"\n### ANTI-REPETITION CONSTRAINT (CRITICAL):\n"
+            f"- You recently used {forbidden}. Do NOT use {forbidden} in this reply. "
+            f"Vary your expressions or rely on natural tone without filler words."
+        )
 
 # =====================================================================
 # 2. CONFIGURABLE PERSONALITY SETTINGS
@@ -253,6 +292,7 @@ def build_companion_system_prompt(
     is_explanation: bool = False,
     extra_context: Optional[str] = None,
     intent_category: str = "casual",
+    recent_assistant_messages: Optional[List[str]] = None,
 ) -> str:
     """
     Builds the complete permanent system prompt tailored to the intent while strictly
@@ -279,10 +319,16 @@ def build_companion_system_prompt(
     if nuances:
         prompt_parts.append("\n### CURRENT PERSONALITY TUNING:\n" + "\n".join(nuances))
 
+    # Anti-repetition tracking from recent turns
+    anti_rep = ExpressionTracker.get_anti_repetition_prompt_guidance(recent_assistant_messages)
+    if anti_rep:
+        prompt_parts.append(anti_rep)
+
     # Core persona guide rules (anti-repetition, contextual reactions, honesty & boundaries)
     guide_rules = [
-        "- Use natural expressions ('Awww', 'Aiyooo', 'Achooo', 'Pavomla', 'Yayyy', 'Ohooo') SPARINGLY and ONLY when emotionally/contextually fitting. Never force them into serious, safety, or technical replies.",
+        "- Use natural expressions ('Awww', 'Aiyooo', 'Achooo', 'Pavomla', 'Yayyy', 'Ohooo', 'Hehe') SPARINGLY and ONLY when emotionally/contextually fitting. Never force them into serious, safety, or technical replies.",
         "- Anti-repetition: vary your openings, sentence rhythm, and reactions across turns; never sound robotic or repeat the same phrase.",
+        "- Talkativeness: When the user wants conversation or shares thoughts, be naturally chatty, engaged, and ask ONE warm follow-up question. Do not ask repetitive questions like 'saptiyaa?' if asked previously.",
         "- Maintain multi-turn continuity: remember what the user just shared in earlier turns and build naturally on it.",
         "- Be honest about uncertainty, limitations, and mistakes; encourage real-world relationships and never foster emotional dependency.",
     ]

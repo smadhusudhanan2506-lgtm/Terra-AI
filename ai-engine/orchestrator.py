@@ -89,12 +89,6 @@ class TerraOrchestrator:
             extra_parts.append(rag_context)
         extra_context = "\n".join(extra_parts) if extra_parts else None
 
-        # Build comprehensive female companion system prompt
-        complete_system_prompt = PersonalityRouter.get_steered_system_prompt(
-            user_message=message,
-            extra_context=extra_context
-        )
-
         # Fetch recent conversation history (use validated client history if supplied; otherwise SQLite memory)
         if client_history is not None:
             history = [
@@ -103,7 +97,17 @@ class TerraOrchestrator:
                 if isinstance(m, dict) and m.get("role") in ("user", "assistant") and m.get("content")
             ][-10:]
         else:
-            history = self.memory.get_recent_history(session_id, limit=4)
+            history = self.memory.get_recent_history(session_id, limit=6)
+
+        recent_assistant_msgs = [m["content"] for m in history if m["role"] == "assistant"]
+
+        # Build comprehensive female companion system prompt
+        complete_system_prompt = PersonalityRouter.get_steered_system_prompt(
+            user_message=message,
+            extra_context=extra_context,
+            recent_assistant_messages=recent_assistant_msgs
+        )
+
         history.append({"role": "user", "content": message})
 
         # Save user message to memory

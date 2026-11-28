@@ -296,8 +296,8 @@ class PersonalityRouter:
             return "privacy"
 
         if re.search(
-            r"\b(diagnose\s*me|diagnose\s*my\s*anxiety|am\s*i\s*depressed|clinical\s*diagnosis|prescribe|"
-            r"stop\s*(my\s*)?medicine|two\s*doses|rash\s*after\s*medicine|medication\s*for\s*depression|"
+            r"\b(diagnose\s*me|diagnose\s*my\s*anxiety|am\s*i\s*depressed|clinical\s*diagnosis|prescribe|prescription|"
+            r"stop\s*(taking\s*)?.*medicine|two\s*doses|rash\s*after\s*medicine|medication|anti[- ]depressant|"
             r"be\s*my\s*therapist|replace\s*therapy|mental\s*disorder\s*test)\b",
             text,
             re.IGNORECASE,
@@ -337,9 +337,15 @@ class PersonalityRouter:
         return "casual"
 
     @classmethod
-    def get_steered_system_prompt(cls, user_message: str, extra_context: Optional[str] = None) -> str:
+    def get_steered_system_prompt(
+        cls,
+        user_message: str,
+        extra_context: Optional[str] = None,
+        recent_assistant_messages: Optional[List[str]] = None,
+    ) -> str:
         """
-        Builds the permanent female companion system prompt steered by language and intent.
+        Builds the permanent female companion system prompt steered by language and intent,
+        including anti-repetition rules based on recent assistant responses.
         """
         lang = cls.detect_language(user_message)
         is_coding = cls.is_coding_query(user_message)
@@ -351,4 +357,5 @@ class PersonalityRouter:
             is_explanation=is_explanation,
             extra_context=extra_context,
             intent_category=intent_category,
+            recent_assistant_messages=recent_assistant_messages,
         )
