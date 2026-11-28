@@ -10,11 +10,14 @@ Modes:
 """
 
 import base64
+import io
 import json
 import logging
 import os
+import re
+import wave
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 import httpx
 
@@ -68,6 +71,64 @@ class IndicF5Engine:
             self._ref_b64_cache[key] = base64.b64encode(wav_path.read_bytes()).decode("ascii")
         return self._ref_b64_cache[key]
 
+    @staticmethod
+    def _split_sentences(text: str, max_len: int = 120) -> List[str]:
+        """Splits long replies into short sentences so F5-TTS alignment never drifts."""
+        raw_parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+", text.strip()) if p.strip()]
+        chunks: List[str] = []
+        for part in raw_parts:
+            if len(part) <= max_len:
+                chunks.append(part)
+            else:
+                words = part.split()
+                cur = []
+                for w in words:
+                    if cur and len(" ".join(cur) + " " + w) > max_len:
+                        chunks.append(" ".join(cur))
+                        cur = [w]
+                    else:
+                        cur.append(w)
+                if cur:
+                    chunks.append(" ".join(cur))
+        return chunks or [text.strip()]
+
+    def _synthesize_chunk_remote(self, endpoint: str, chunk: str, ref_path: Path, ref_text: str) -> bytes:
+        payload = {
+            "text": chunk,
+            "ref_text": ref_text,
+            "ref_audio_b64": self._get_ref_b64(ref_path),
+        }
+        with httpx.Client(timeout=120.0) as client:
+            resp = client.post(endpoint, json=payload)
+            resp.raise_for_status()
+            return resp.content
+
+    @staticmethod
+    def _concat_wav_bytes(wav_chunks: List[bytes], output_path: str) -> str:
+        """Concatenates 24kHz PCM WAV chunks using built-in wave (zero extra deps on Vercel)."""
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        if len(wav_chunks) == 1:
+            Path(output_path).write_bytes(wav_chunks[0])
+            return output_path
+
+        params = None
+        frames = []
+        for idx, raw in enumerate(wav_chunks):
+            with wave.open(io.BytesIO(raw), "rb") as w:
+                if params is None:
+                    params = w.getparams()
+                frames.append(w.readframes(w.getnframes()))
+                if idx < len(wav_chunks) - 1:
+                    # 0.15s silence gap
+                    silence_frames = int(params.framerate * 0.15) * params.nchannels * params.sampwidth
+                    frames.append(b"\x00" * silence_frames)
+
+        with wave.open(output_path, "wb") as out_w:
+            out_w.setparams(params)
+            for fr in frames:
+                out_w.writeframes(fr)
+        return output_path
+
     def synthesize_to_wav(
         self,
         text: str,
@@ -75,24 +136,18 @@ class IndicF5Engine:
         is_tamil: bool = True,
     ) -> str:
         """Synthesizes `text` in the uploaded speaker's cloned voice to `output_path` (.wav)."""
-        ref_path, ref_text = self.get_active_reference(is_tamil=is_tamil)
-        if not ref_path or not ref_path.exists():
-            raise FileNotFoundError("No reference WAV found for voice cloning.")
-
+        chunks = self._split_sentences(text, max_len=120)
         api_url = os.environ.get("INDICF5_API_URL", "").strip().rstrip("/")
         if api_url:
             endpoint = api_url if api_url.endswith("/synthesize") else f"{api_url}/synthesize"
-            payload = {
-                "text": text,
-                "ref_text": ref_text,
-                "ref_audio_b64": self._get_ref_b64(ref_path),
-            }
-            with httpx.Client(timeout=120.0) as client:
-                resp = client.post(endpoint, json=payload)
-                resp.raise_for_status()
-                Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-                Path(output_path).write_bytes(resp.content)
-                return output_path
+            wav_chunks: List[bytes] = []
+            for chunk in chunks:
+                chunk_is_tamil = bool(re.search(r"[\u0B80-\u0BFF]", chunk)) or is_tamil
+                ref_path, ref_text = self.get_active_reference(is_tamil=chunk_is_tamil)
+                if not ref_path or not ref_path.exists():
+                    raise FileNotFoundError("No reference WAV found for voice cloning.")
+                wav_chunks.append(self._synthesize_chunk_remote(endpoint, chunk, ref_path, ref_text))
+            return self._concat_wav_bytes(wav_chunks, output_path)
 
         if os.environ.get("INDICF5_LOCAL") == "1":
             import numpy as np
@@ -107,6 +162,10 @@ class IndicF5Engine:
                     low_cpu_mem_usage=False,
                     token=token,
                 )
+
+            ref_path, ref_text = self.get_active_reference(is_tamil=is_tamil)
+            if not ref_path or not ref_path.exists():
+                raise FileNotFoundError("No reference WAV found for voice cloning.")
 
             audio = self._local_model(
                 text,
