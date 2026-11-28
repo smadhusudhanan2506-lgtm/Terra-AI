@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "ai-engine"))
 sys.path.insert(0, str(ROOT / "sdk" / "python"))
 
 from fastapi.testclient import TestClient
-from api.main import app
+from api._main import app
 
 def test_api_and_sdk():
     print("=" * 65)

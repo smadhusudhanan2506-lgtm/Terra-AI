@@ -11,7 +11,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 try:
-    from api.main import app  # noqa: E402, F401
+    from api._main import app  # noqa: E402, F401
 except Exception as exc:
     from fastapi import FastAPI
     from fastapi.responses import JSONResponse

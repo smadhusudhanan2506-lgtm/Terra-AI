@@ -37,7 +37,7 @@ def start_services():
                 print("      -> FastAPI Backend is ALREADY running on http://127.0.0.1:8000!")
     except Exception:
         python_exe = sys.executable
-        api_cmd = [python_exe, "-m", "uvicorn", "api.main:app", "--host", "127.0.0.1", "--port", "8000", "--reload"]
+        api_cmd = [python_exe, "-m", "uvicorn", "api._main:app", "--host", "127.0.0.1", "--port", "8000", "--reload"]
         api_proc = subprocess.Popen(api_cmd, cwd=str(PROJECT_ROOT))
         time.sleep(2)
         print("      -> FastAPI Backend started! (PID: %d)" % api_proc.pid)
