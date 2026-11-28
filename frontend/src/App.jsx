@@ -21,9 +21,6 @@ import {
   Music,
   Globe,
   CheckCheck,
-  Minus,
-  Square,
-  X,
   Mic,
   MicOff,
   Menu
@@ -484,15 +481,6 @@ export default function App() {
     }
   };
 
-  // Fullscreen Toggle
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    } else {
-      document.exitFullscreen().catch(() => {});
-    }
-  };
-
   return (
     <div className="terra-root">
       {/* Mobile Sidebar Backdrop */}
@@ -729,7 +717,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right Capsule: Time, Date & Window Controls */}
+            {/* Right Capsule: Time & Date */}
             <div
               className="neon-capsule"
               style={{
@@ -747,11 +735,6 @@ export default function App() {
               <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#ffffff', fontSize: '12px', fontWeight: '500' }}>
                 <span style={{ fontSize: '13px' }}>📅</span>
                 <span>{currentDate}</span>
-              </div>
-              <div className="terra-window-controls" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#c084fc', marginLeft: '4px' }}>
-                <Minus size={13} style={{ cursor: 'pointer' }} onClick={() => playVoiceResponse("Terra minimized")} />
-                <Square size={11} style={{ cursor: 'pointer' }} onClick={toggleFullscreen} title="Toggle Fullscreen" />
-                <X size={13} style={{ cursor: 'pointer' }} onClick={() => playVoiceResponse("Terra active in background")} />
               </div>
             </div>
           </header>
