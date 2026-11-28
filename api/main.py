@@ -31,7 +31,6 @@ from memory.store import MemoryStore
 from rag.engine import RAGEngine
 from voice.clone import VoiceCloner
 from voice.tts import TerraVoiceTTS, AUDIO_CACHE_DIR
-from voice.stt import TerraVoiceSTT
 
 app = FastAPI(
     title="TERRA AI Core API",
@@ -399,6 +398,7 @@ async def transcribe_audio(
         with open(temp_file, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
         
+        from voice.stt import TerraVoiceSTT
         stt_engine = TerraVoiceSTT()
         result = stt_engine.transcribe_file(str(temp_file), language_hint=language_hint or "auto")
         return result
