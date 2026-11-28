@@ -18,7 +18,62 @@ from typing import Dict, Any, Optional
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 SETTINGS_FILE = Path("/tmp/terra_companion_settings.json") if os.environ.get("VERCEL") else (PROJECT_ROOT / "personality" / "companion_settings.json")
 PERSONA_GUIDE_PATH = Path(__file__).parent / "terra_persona_guide.json"
+TRAIN_600_PATH = PROJECT_ROOT / "datasets" / "processed" / "terra_600_train.jsonl"
 _PERSONA_GUIDE_CACHE: Optional[Dict[str, Any]] = None
+_EXEMPLAR_INDEX_CACHE: Optional[Dict[tuple, list]] = None
+
+_INTENT_TO_DATASET_CATEGORIES = {
+    "safety": ["safety"],
+    "privacy": ["privacy"],
+    "health_boundary": ["health_boundary", "boundaries"],
+    "emotional_support": ["sadness", "loneliness", "anxiety", "failure"],
+    "celebration": ["celebration", "confidence", "motivation"],
+    "coding": ["programming"],
+    "teaching": ["teaching", "confusion", "study"],
+    "casual": ["greeting", "daily_life", "apology", "creativity", "decision"],
+}
+
+_LANG_TO_DATASET_LANG = {
+    "en": "english",
+    "ta": "tamil",
+    "tanglish": "tanglish",
+}
+
+
+def get_style_exemplars(detected_lang: str, intent_category: str, limit: int = 2) -> list:
+    """
+    Retrieves up to `limit` short voice/tone exemplars from the training split
+    matching (detected_lang, intent_category). Never loads the whole dataset into prompts.
+    """
+    global _EXEMPLAR_INDEX_CACHE
+    if _EXEMPLAR_INDEX_CACHE is None:
+        index: Dict[tuple, list] = {}
+        if TRAIN_600_PATH.exists():
+            try:
+                with open(TRAIN_600_PATH, "r", encoding="utf-8") as f:
+                    for line in f:
+                        if not line.strip():
+                            continue
+                        rec = json.loads(line)
+                        msgs = rec.get("messages", [])
+                        if len(msgs) >= 2:
+                            key = (rec.get("language", "english"), rec.get("category", "daily_life"))
+                            index.setdefault(key, []).append(
+                                (msgs[0]["content"].strip(), msgs[1]["content"].strip())
+                            )
+            except Exception:
+                index = {}
+        _EXEMPLAR_INDEX_CACHE = index
+
+    ds_lang = _LANG_TO_DATASET_LANG.get(detected_lang, "english")
+    cats = _INTENT_TO_DATASET_CATEGORIES.get(intent_category, ["daily_life"])
+    results = []
+    for cat in cats:
+        for pair in _EXEMPLAR_INDEX_CACHE.get((ds_lang, cat), []):
+            results.append(pair)
+            if len(results) >= limit:
+                return results
+    return results
 
 
 def load_persona_guide() -> Dict[str, Any]:
@@ -291,6 +346,13 @@ def build_companion_system_prompt(
             "\n### CURRENT LANGUAGE: ENGLISH\n"
             "- Reply in warm, natural, casual English (1 to 3 sentences for casual banter; clear step-by-step help for questions)."
         )
+
+    exemplars = get_style_exemplars(detected_lang, intent_category, limit=2)
+    if exemplars:
+        ex_lines = ["\n### STYLE & VOICE EXAMPLES (MATCH TONE, DO NOT COPY VERBATIM):"]
+        for u_ex, a_ex in exemplars:
+            ex_lines.append(f"- User: {u_ex[:120]}\n  Terra: {a_ex[:220]}")
+        prompt_parts.append("\n".join(ex_lines))
 
     if extra_context:
         prompt_parts.append(f"\n### CONTEXT & PREFERENCES:\n{extra_context}")

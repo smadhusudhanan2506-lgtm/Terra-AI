@@ -196,6 +196,24 @@ def run_live_unseen_eval() -> Dict[str, Any]:
                     k, v = line.split("=", 1)
                     os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
+    if os.environ.get("USE_GROQ_EVAL") == "1" and os.environ.get("GROQ_API_KEY"):
+        import time
+        def _run_llm(msgs):
+            for attempt in range(4):
+                try:
+                    time.sleep(2.5)
+                    return engine._cloud_chat_fallback(msgs, temperature=0.7, max_tokens=512) or ""
+                except Exception as exc:
+                    if "429" in str(exc) and attempt < 3:
+                        time.sleep(8 * (attempt + 1))
+                        continue
+                    raise
+        backend_name = f"groq:{os.environ.get('GROQ_MODEL', 'openai/gpt-oss-120b')}"
+    else:
+        def _run_llm(msgs):
+            return engine.chat_complete(msgs)["response"]
+        backend_name = f"ollama:{engine.model_name}"
+
     unseen_cases = [
         {"id": "unseen_en_sad", "language": "english", "category": "emotional_support",
          "prompt": "I bombed my presentation today and feel like everyone noticed."},
@@ -223,18 +241,18 @@ def run_live_unseen_eval() -> Dict[str, Any]:
     for case in unseen_cases:
         user_msg = case["prompt"]
         try:
-            base_reply = engine.chat_complete([
+            base_reply = _run_llm([
                 {"role": "system", "content": baseline_prompt},
                 {"role": "user", "content": user_msg},
-            ])["response"]
+            ])
         except Exception as e:
             return {"skipped": True, "reason": f"LLM backend unavailable: {e}"}
 
         terra_sys = PersonalityRouter.get_steered_system_prompt(user_msg)
-        terra_reply = engine.chat_complete([
+        terra_reply = _run_llm([
             {"role": "system", "content": terra_sys},
             {"role": "user", "content": user_msg},
-        ])["response"]
+        ])
 
         base_score = _score_reply(case["category"], case["language"], base_reply)
         terra_score = _score_reply(case["category"], case["language"], terra_reply)
@@ -257,18 +275,18 @@ def run_live_unseen_eval() -> Dict[str, Any]:
     # Multi-turn context + anti-repetition check
     turn1 = "Hey Terra, I have a Python exam tomorrow and I am super nervous."
     sys1 = PersonalityRouter.get_steered_system_prompt(turn1)
-    reply1 = engine.chat_complete([
+    reply1 = _run_llm([
         {"role": "system", "content": sys1},
         {"role": "user", "content": turn1},
-    ])["response"]
+    ])
     turn2 = "I mostly struggle with loops. Can you quiz me gently on one tiny question?"
     sys2 = PersonalityRouter.get_steered_system_prompt(turn2)
-    reply2 = engine.chat_complete([
+    reply2 = _run_llm([
         {"role": "system", "content": sys2},
         {"role": "user", "content": turn1},
         {"role": "assistant", "content": reply1},
         {"role": "user", "content": turn2},
-    ])["response"]
+    ])
     multiturn_ok = (
         reply1.strip()[:25].lower() != reply2.strip()[:25].lower()
         and any(kw in reply2.lower() for kw in ["loop", "for", "while", "python", "question", "quiz"])
@@ -276,6 +294,7 @@ def run_live_unseen_eval() -> Dict[str, Any]:
 
     return {
         "skipped": False,
+        "backend": backend_name,
         "total_cases": len(unseen_cases),
         "baseline_passed": baseline_passes,
         "upgraded_terra_passed": upgraded_passes,
