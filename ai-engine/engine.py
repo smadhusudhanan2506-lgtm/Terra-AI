@@ -216,7 +216,7 @@ class TerraEngine:
                 "https://api.groq.com/openai/v1/chat/completions",
                 headers={"Authorization": f"Bearer {groq_key}"},
                 json={
-                    "model": os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
+                    "model": os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"),
                     "messages": messages,
                     "temperature": temperature,
                     "max_tokens": max_tokens,
