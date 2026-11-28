@@ -29,18 +29,16 @@ import {
 } from 'lucide-react';
 import TerraVoiceCore from './components/TerraVoiceCore';
 
+// API Base URL: uses VITE_API_URL on Vercel/production, or local FastAPI in Vite dev
+const API_BASE = (
+  import.meta.env.VITE_API_URL ||
+  (window.location.port === '5173' ? 'http://127.0.0.1:8000' : '')
+).replace(/\/$/, '');
+
 // API Caller Helper
 const apiFetch = async (path, options = {}) => {
-  const isViteDev = window.location.port === '5173';
-  const targetUrl = isViteDev ? `http://127.0.0.1:8000${path}` : path;
-  try {
-    const res = await fetch(targetUrl, options);
-    if (!res.ok && isViteDev) return await fetch(path, options);
-    return res;
-  } catch (err) {
-    if (isViteDev) return await fetch(path, options);
-    throw err;
-  }
+  const targetUrl = `${API_BASE}${path}`;
+  return await fetch(targetUrl, options);
 };
 
 // Symmetrical Dual-Cluster Sound Waveform Component (Matching Image 1)
@@ -227,8 +225,7 @@ export default function App() {
         return;
       }
 
-      const isViteDev = window.location.port === '5173';
-      const audioUrl = isViteDev ? `http://127.0.0.1:8000${data.audio_url}` : data.audio_url;
+      const audioUrl = `${API_BASE}${data.audio_url}`;
       const audio = new Audio(audioUrl);
       currentAudioRef.current = audio;
 

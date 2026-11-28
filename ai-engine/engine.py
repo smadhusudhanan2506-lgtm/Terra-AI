@@ -5,6 +5,7 @@ short & sweet constraints, and authentic native Tamil/Tanglish routing.
 """
 
 import json
+import os
 import time
 import sys
 from pathlib import Path
@@ -147,7 +148,27 @@ class TerraEngine:
 
         url = f"{self.base_url}/api/chat"
         start_time = time.perf_counter()
-        
+
+        # Cloud API fallback when local Ollama is unavailable (e.g. Render deployment)
+        if not self.is_service_available():
+            cloud_reply = self._cloud_chat_fallback(formatted_messages, tuned_temp, max_tokens)
+            if cloud_reply is not None:
+                words = cloud_reply.split(" ")
+                for i, w in enumerate(words):
+                    yield {
+                        "token": w + (" " if i < len(words) - 1 else ""),
+                        "done": False,
+                        "tok_per_sec": 40.0,
+                        "total_time_sec": round(time.perf_counter() - start_time, 2)
+                    }
+                yield {
+                    "token": "",
+                    "done": True,
+                    "tok_per_sec": 40.0,
+                    "total_time_sec": round(time.perf_counter() - start_time, 2)
+                }
+                return
+
         with self.client.stream("POST", url, json=payload, timeout=120.0) as response:
             if response.status_code != 200:
                 error_body = response.read().decode("utf-8")
@@ -175,6 +196,74 @@ class TerraEngine:
                     "tok_per_sec": round(eval_rate, 1),
                     "total_time_sec": round(time.perf_counter() - start_time, 2)
                 }
+
+    def _cloud_chat_fallback(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float,
+        max_tokens: int
+    ) -> Optional[str]:
+        """
+        Optional cloud LLM fallback (Groq / OpenAI / Gemini) when deployed on Render
+        without a local Ollama server. Reads keys strictly from environment variables.
+        """
+        groq_key = os.environ.get("GROQ_API_KEY")
+        openai_key = os.environ.get("OPENAI_API_KEY")
+        gemini_key = os.environ.get("GEMINI_API_KEY")
+
+        if groq_key:
+            resp = self.client.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {groq_key}"},
+                json={
+                    "model": os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
+                    "messages": messages,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                },
+                timeout=60.0,
+            )
+            resp.raise_for_status()
+            return resp.json()["choices"][0]["message"]["content"].strip()
+
+        if openai_key:
+            resp = self.client.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={"Authorization": f"Bearer {openai_key}"},
+                json={
+                    "model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+                    "messages": messages,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                },
+                timeout=60.0,
+            )
+            resp.raise_for_status()
+            return resp.json()["choices"][0]["message"]["content"].strip()
+
+        if gemini_key:
+            sys_text = "\n".join(m["content"] for m in messages if m["role"] == "system")
+            contents = [
+                {
+                    "role": "model" if m["role"] == "assistant" else "user",
+                    "parts": [{"text": m["content"]}]
+                }
+                for m in messages if m["role"] != "system"
+            ]
+            model_id = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+            resp = self.client.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={gemini_key}",
+                json={
+                    "system_instruction": {"parts": [{"text": sys_text}]},
+                    "contents": contents,
+                    "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
+                },
+                timeout=60.0,
+            )
+            resp.raise_for_status()
+            return resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+
+        return None
 
     def chat_complete(
         self, 

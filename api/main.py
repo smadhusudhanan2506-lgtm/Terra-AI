@@ -25,7 +25,6 @@ from orchestrator import TerraOrchestrator
 from training.config import config
 from memory.store import MemoryStore
 from rag.engine import RAGEngine
-from training.train_lora import train_lora
 from voice.clone import VoiceCloner
 from voice.tts import TerraVoiceTTS, AUDIO_CACHE_DIR
 from voice.stt import TerraVoiceSTT
@@ -92,6 +91,16 @@ class TrainRequest(BaseModel):
     batch_size: Optional[int] = 1
 
 # --- API Endpoints ---
+
+@app.get("/", tags=["System"])
+def root_status():
+    """Root endpoint for Render / load balancer checks."""
+    return {
+        "service": "TERRA AI Core API",
+        "status": "running",
+        "docs": "/docs",
+        "health": "/api/health"
+    }
 
 @app.get("/api/health", tags=["System"])
 def get_health():
@@ -236,6 +245,7 @@ def run_background_training(epochs: int, lr: float, batch_size: int):
     TRAINING_STATE["is_training"] = True
     TRAINING_STATE["error"] = None
     try:
+        from training.train_lora import train_lora
         metrics = train_lora(num_epochs=epochs, learning_rate=lr, batch_size=batch_size)
         TRAINING_STATE["last_completed"] = metrics
     except Exception as e:
