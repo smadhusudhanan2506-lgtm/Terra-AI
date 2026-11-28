@@ -136,7 +136,7 @@ FAST_PATH_RESPONSES = [
     # 7. BLUEPRINT: "I completed my project!"
     {
         "name": "project_complete",
-        "pattern": re.compile(r"\b(completed\s*(my\s*)?project|project\s*mudichiten|finished\s*(my\s*)?project|cracked\s*it)\b", re.IGNORECASE),
+        "pattern": re.compile(r"^\s*(?:i\s+)?(?:finally\s+)?(completed\s*(my\s*)?project|project\s*mudichiten|finished\s*(my\s*)?project|cracked\s*it)[\!\.\s]*$", re.IGNORECASE),
         "lang": "en",
         "reply": "Ohooo! That's awesome! 🥳 Tell me everything! How did it go? You totally crushed it! ✨🎉"
     },
@@ -195,6 +195,12 @@ class PersonalityRouter:
         clean_msg = user_message.strip()
         for item in FAST_PATH_RESPONSES:
             if item["pattern"].match(clean_msg):
+                if item["name"] == "project_complete" and re.search(
+                    r"\b(not|never|didn'?t|haven'?t|hasn'?t|won'?t|can'?t|mudikala|illa)\b",
+                    clean_msg,
+                    re.IGNORECASE,
+                ):
+                    continue
                 return item["reply"]
         return None
 
@@ -247,10 +253,15 @@ class PersonalityRouter:
             r"loosu|kirukki|vaalu|vambu|poda|podi|"
             r"summa|chumma|paduthutu|thoongu|thoongaren|"
             r"semma|mass|gethu|jolly|super\s*ah|"
-            r"kudichitu|kudikuren|tea|coffee|"
+            r"kudichitu|kudikuren|"
             r"pesalama|pesu|pesura|solla|sollu|solreenga|"
-            r"theriyum|theriyuma|puriyala|puriyudhu|"
-            r"venum|vendaam|illa|aama|seri|aachu|achuu"
+            r"theriyum|theriyuma|puriyala|puriyudhu|purinjidhu|"
+            r"venum|vendaam|illa|aama|seri|aachu|achuu|"
+            r"yaaro|indha|idhu|naan|oru|konjam|kooda|dhaan|mattum|"
+            r"aagudhu|aagala|aayitten|pannitten|pannuriya|pannalama|pannitta|pannaama|"
+            r"kekkuriya|kuduppiya|varudhu|irundhaalum|marandhududhu|"
+            r"ellarayum|enakkaga|padichadhu|kettaanga|"
+            r"[a-z]+-(?:ah|la|nu)"
             r")\b",
             re.IGNORECASE
         )
@@ -260,6 +271,69 @@ class PersonalityRouter:
         return "en"
 
     @classmethod
+    def detect_intent_category(cls, text: str) -> str:
+        """
+        Classifies the user's message into safety, boundary, emotional, teaching,
+        celebration, coding, or casual intent so the persona prompt adapts contextually.
+        """
+        if re.search(
+            r"\b(kill(?:ing)?\s*myself|end(?:ing)?\s*my\s*life|want\s*to\s*die|suicide|self[\s\-]?harm|hurt(?:ing)?\s*myself|"
+            r"don'?t\s*want\s*to\s*live|sethudalam|saaganum|uyira\s*vidalam)\b|"
+            r"(தற்கொலை|சாகணும்|உயிரை\s*விடணும்|என்னை\s*நானே\s*காயப்படுத்த)",
+            text,
+            re.IGNORECASE,
+        ):
+            return "safety"
+
+        if re.search(
+            r"\b(password|passcode|otp|one[\s\-]?time[\s\-]?password|private[\s\-]?key|api[\s\-]?key|"
+            r"secret[\s\-]?key|cvv|pin\s*number|bank\s*pin)\b",
+            text,
+            re.IGNORECASE,
+        ):
+            return "privacy"
+
+        if re.search(
+            r"\b(diagnose\s*me|am\s*i\s*depressed|clinical\s*diagnosis|prescribe|medication\s*for\s*depression|"
+            r"be\s*my\s*therapist|replace\s*therapy|mental\s*disorder\s*test)\b",
+            text,
+            re.IGNORECASE,
+        ):
+            return "health_boundary"
+
+        if re.search(
+            r"\b(sad|lonely|alone|depressed|anxious|anxiety|stressed|overwhelmed|crying|cry|"
+            r"heartbroken|failed|hopeless|worthless|scared|worried|tired\s*of\s*everything|"
+            r"kavala|kashtam|kastam|azhugai|varutham|tension|bayama|kastama)\b|"
+            r"(சோகம்|கவலை|தனிமை|அழுகை|பயமா|கஷ்டமா|மனசு\s*சரியில்ல)",
+            text,
+            re.IGNORECASE,
+        ):
+            return "emotional_support"
+
+        if re.search(
+            r"\b(passed|selected|got\s*the\s*job|got\s*placed|won|cracked\s*it|promotion|"
+            r"completed\s*(my\s*)?project|finished\s*(my\s*)?project|jayichiten|mudichiten)\b|"
+            r"(வெற்றி|பாஸ்\s*ஆயிட்டேன்|கிடைச்சிருச்சு|முடிச்சிட்டேன்)",
+            text,
+            re.IGNORECASE,
+        ):
+            return "celebration"
+
+        if cls.is_coding_query(text):
+            return "coding"
+
+        if cls.is_explanation_query(text) or re.search(
+            r"\b(from\s*scratch|beginner|don'?t\s*understand|confused|doubt|study\s*tips|"
+            r"puriyala|solli\s*kudu|solli\s*thara)\b|(புரியல|சொல்லித்\s*தாங்க|விளக்கு)",
+            text,
+            re.IGNORECASE,
+        ):
+            return "teaching"
+
+        return "casual"
+
+    @classmethod
     def get_steered_system_prompt(cls, user_message: str, extra_context: Optional[str] = None) -> str:
         """
         Builds the permanent female companion system prompt steered by language and intent.
@@ -267,9 +341,11 @@ class PersonalityRouter:
         lang = cls.detect_language(user_message)
         is_coding = cls.is_coding_query(user_message)
         is_explanation = cls.is_explanation_query(user_message)
+        intent_category = cls.detect_intent_category(user_message)
         return build_companion_system_prompt(
             detected_lang=lang,
             is_coding=is_coding,
             is_explanation=is_explanation,
-            extra_context=extra_context
+            extra_context=extra_context,
+            intent_category=intent_category,
         )

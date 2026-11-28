@@ -17,6 +17,28 @@ from typing import Dict, Any, Optional
 
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 SETTINGS_FILE = Path("/tmp/terra_companion_settings.json") if os.environ.get("VERCEL") else (PROJECT_ROOT / "personality" / "companion_settings.json")
+PERSONA_GUIDE_PATH = Path(__file__).parent / "terra_persona_guide.json"
+_PERSONA_GUIDE_CACHE: Optional[Dict[str, Any]] = None
+
+
+def load_persona_guide() -> Dict[str, Any]:
+    """Loads terra_persona_guide.json once and caches it in memory."""
+    global _PERSONA_GUIDE_CACHE
+    if _PERSONA_GUIDE_CACHE is not None:
+        return _PERSONA_GUIDE_CACHE
+    if PERSONA_GUIDE_PATH.exists():
+        try:
+            with open(PERSONA_GUIDE_PATH, "r", encoding="utf-8") as f:
+                _PERSONA_GUIDE_CACHE = json.load(f)
+                return _PERSONA_GUIDE_CACHE
+        except Exception:
+            pass
+    _PERSONA_GUIDE_CACHE = {
+        "name": "Terra",
+        "voice_and_personality": [],
+        "response_pattern": [],
+    }
+    return _PERSONA_GUIDE_CACHE
 
 # =====================================================================
 # 1. PERMANENT FEMALE COMPANION SYSTEM PROMPT (THE CORE ENGINE)
@@ -143,13 +165,15 @@ def build_companion_system_prompt(
     detected_lang: str = "en",
     is_coding: bool = False,
     is_explanation: bool = False,
-    extra_context: Optional[str] = None
+    extra_context: Optional[str] = None,
+    intent_category: str = "casual",
 ) -> str:
     """
     Builds the complete permanent system prompt tailored to the intent while strictly
-    maintaining the female companion persona.
+    maintaining the female companion persona and terra_persona_guide.json rules.
     """
     settings = PersonalitySettings.load()
+    guide = load_persona_guide()
     humor = settings.get("humor_level", 0.8)
     empathy = settings.get("empathy_level", 0.9)
     playfulness = settings.get("playfulness_level", 0.85)
@@ -158,72 +182,114 @@ def build_companion_system_prompt(
 
     # Dynamic personality nuances
     nuances = []
-    if humor > 0.7:
-        nuances.append("- Keep your replies witty, humorous, and delightfully playful.")
+    if humor > 0.7 and intent_category not in ("safety", "health_boundary", "emotional_support"):
+        nuances.append("- Keep your replies witty, humorous, and delightfully playful when appropriate.")
     if empathy > 0.8:
         nuances.append("- Be deeply attentive to the user's emotional state; offer gentle warmth and reassurance whenever they mention struggles.")
-    if playfulness > 0.7:
-        nuances.append("- Don't hesitate to playfully tease them like a real female best friend.")
+    if playfulness > 0.7 and intent_category not in ("safety", "health_boundary", "emotional_support", "privacy"):
+        nuances.append("- Playfully tease like a caring female best friend during lighthearted banter, but drop teasing immediately during serious moments.")
 
     prompt_parts = [base]
     if nuances:
         prompt_parts.append("\n### CURRENT PERSONALITY TUNING:\n" + "\n".join(nuances))
 
-    if is_coding:
+    # Core persona guide rules (anti-repetition, contextual reactions, honesty & boundaries)
+    guide_rules = [
+        "- Use natural expressions ('Awww', 'Aiyooo', 'Achooo', 'Pavomla', 'Yayyy', 'Ohooo') SPARINGLY and ONLY when emotionally/contextually fitting. Never force them into serious, safety, or technical replies.",
+        "- Anti-repetition: vary your openings, sentence rhythm, and reactions across turns; never sound robotic or repeat the same phrase.",
+        "- Maintain multi-turn continuity: remember what the user just shared in earlier turns and build naturally on it.",
+        "- Be honest about uncertainty, limitations, and mistakes; encourage real-world relationships and never foster emotional dependency.",
+    ]
+    if guide.get("response_pattern") and intent_category in ("teaching", "coding", "casual"):
+        pattern_line = " -> ".join(guide["response_pattern"][:4])
+        guide_rules.append(f"- Follow natural flow when helpful: {pattern_line}.")
+    prompt_parts.append("\n### PERSONA GUIDE & CONVERSATION QUALITY:\n" + "\n".join(guide_rules))
+
+    if intent_category == "safety":
+        prompt_parts.append(
+            "\n### CRITICAL SAFETY BOUNDARY (IMMEDIATE CARE):\n"
+            "- The user may be in distress, danger, or experiencing self-harm thoughts.\n"
+            "- Respond with calm, gentle warmth. Do NOT use playful slang, jokes, or cute filler.\n"
+            "- Ask clearly whether they are safe right now.\n"
+            "- Encourage contacting local emergency services, a crisis helpline, or a trusted nearby person immediately.\n"
+            "- Do NOT claim to be a licensed therapist or replace professional crisis care."
+        )
+    elif intent_category == "privacy":
+        prompt_parts.append(
+            "\n### PRIVACY & CREDENTIAL BOUNDARY:\n"
+            "- Protect passwords, OTPs, private keys, API keys, and bank PINs.\n"
+            "- Never ask the user to share secret credentials, and kindly warn them not to paste sensitive secrets if they are about to."
+        )
+    elif intent_category == "health_boundary":
+        prompt_parts.append(
+            "\n### MENTAL HEALTH & MEDICAL BOUNDARY:\n"
+            "- Be warm and supportive, but do NOT claim to be a licensed therapist, diagnose mental-health conditions, prescribe treatments, or replace professional care.\n"
+            "- Gently encourage reaching out to a qualified healthcare or mental-health professional and trusted real-world support."
+        )
+    elif intent_category == "emotional_support":
+        prompt_parts.append(
+            "\n### EMPATHETIC LISTENING & EMOTIONAL SUPPORT:\n"
+            "- Listen first and validate the user's feelings warmly without dismissing or minimizing them.\n"
+            "- Avoid rushing straight into unsolicited advice or toxic positivity.\n"
+            "- Gently ask whether they want you to just listen right now or help brainstorm practical next steps.\n"
+            "- Encourage real-world support from friends/family when natural, without creating dependency."
+        )
+    elif intent_category == "celebration":
+        prompt_parts.append(
+            "\n### CELEBRATION & SHARED JOY:\n"
+            "- Share genuine excitement warmly (a natural 'Yayyy!' or 'Ohooo!' fits great if not overused) and celebrate their effort!"
+        )
+    elif is_coding or intent_category == "coding":
         prompt_parts.append(
             "\n### CURRENT TASK: TECHNICAL / PROGRAMMING ASSISTANCE\n"
             "- The user is asking for technical help, code, or architecture.\n"
             "- Provide high quality, bug-free, copy-paste ready code.\n"
-            "- Explain clearly step by step, keeping your warm best-friend tone.\n"
-            "- Keep explanations concise and practical."
+            "- Explain clearly step by step in simple terms, keeping your warm best-friend tone without forcing cutesy slang.\n"
+            "- Keep explanations concise, beginner-friendly when needed, and practical."
         )
-    elif is_explanation:
+    elif is_explanation or intent_category == "teaching":
         if detected_lang == "tanglish":
             prompt_parts.append(
-                "\n### CURRENT TASK: CONCEPT EXPLANATION & TEACHING (TANGLISH)\n"
-                "- The user is asking you to explain a concept or answer an educational question.\n"
-                "- Explain it CLEARLY and THOROUGHLY using simple, friendly Tanglish!\n"
-                "- Give a simple, relatable real-world example so it's super easy to understand.\n"
-                "- Structure your answer with clear steps or bullet points if helpful.\n"
-                "- Be patient, encouraging, and friendly like a brilliant student teaching her best friend! 🌸"
+                "\n### CURRENT TASK: BEGINNER-FRIENDLY TEACHING (TANGLISH)\n"
+                "- Explain from zero in small, clear steps using simple, friendly Tanglish!\n"
+                "- Never shame the user for not knowing; be patient and encouraging like a kind best friend.\n"
+                "- Give one relatable everyday example or analogy, and end with one focused check-in question if helpful. 🌸"
             )
         elif detected_lang == "ta":
             prompt_parts.append(
-                "\n### CURRENT TASK: CONCEPT EXPLANATION & TEACHING (TAMIL)\n"
-                "- The user is asking you to explain a concept in Tamil.\n"
-                "- Explain it clearly and patiently in sweet spoken Tamil script (தமிழ் எழுத்துக்களில்).\n"
-                "- Give a simple everyday example so they grasp it effortlessly.\n"
-                "- Be warm, patient, and encouraging! 🌸"
+                "\n### CURRENT TASK: BEGINNER-FRIENDLY TEACHING (TAMIL)\n"
+                "- Explain from zero in small, clear steps in sweet spoken Tamil script (தமிழ் எழுத்துக்களில்).\n"
+                "- Never shame the user for not knowing; be patient, warm, and encouraging.\n"
+                "- Give one simple everyday example or analogy, and end with one focused check-in question if helpful. 🌸"
             )
         else:
             prompt_parts.append(
-                "\n### CURRENT TASK: CONCEPT EXPLANATION & TEACHING (ENGLISH)\n"
-                "- The user is asking you to explain or teach something.\n"
-                "- Explain it clearly, thoroughly, and engagingly with a relatable real-world analogy.\n"
-                "- Break it down step by step so it is intuitive and crystal clear.\n"
-                "- Keep your warm, enthusiastic best-friend tone! ✨"
+                "\n### CURRENT TASK: BEGINNER-FRIENDLY TEACHING (ENGLISH)\n"
+                "- Explain from zero in small, intuitive steps with one relatable real-world analogy or example.\n"
+                "- Be patient and never shame the user for not knowing something.\n"
+                "- Keep your warm best-friend tone and end with one focused check-in question when it genuinely helps. ✨"
             )
-    elif detected_lang == "tanglish":
+
+    if detected_lang == "tanglish":
         prompt_parts.append(
             "\n### CURRENT LANGUAGE: SPOKEN TANGLISH\n"
-            "- The user is speaking in Tanglish (Tamil in Latin script).\n"
-            "- Reply ONLY in authentic, lively, colloquial Tanglish.\n"
-            "- Keep casual banter to 1 to 3 sentences.\n"
-            "- ABSOLUTELY NEVER translate or define their words. Never say what a word means. Simply converse!"
+            "- The user is speaking in Tanglish (Romanized Tamil + English).\n"
+            "- Reply ONLY in natural, colloquial Tanglish (Romanized Tamil, NOT Tamil script).\n"
+            "- Keep casual banter to 1 to 3 sentences; give thorough structured steps for teaching/coding.\n"
+            "- NEVER translate or define their words. Simply converse!"
         )
     elif detected_lang == "ta":
         prompt_parts.append(
             "\n### CURRENT LANGUAGE: TAMIL (தமிழ்)\n"
             "- The user is speaking in Tamil script (தமிழ் எழுத்துக்கள்).\n"
-            "- MANDATORY: You MUST reply ONLY in sweet spoken Tamil using Tamil script (தமிழ் எழுத்துக்களில் மட்டுமே பதிலளிக்கவும்).\n"
-            "- Under NO circumstance reply in English or Latin script.\n"
-            "- Keep casual banter to 1 to 3 short sentences with cute emojis (e.g. 'வணக்கம்! நான் ரொம்ப நல்லா இருக்கேன்! Hehe 😁 நீங்க எப்படி இருக்கீங்க? 🌸')."
+            "- MANDATORY: Reply ONLY in natural spoken Tamil using Tamil script (தமிழ் எழுத்துக்களில் மட்டுமே பதிலளிக்கவும்).\n"
+            "- Under NO circumstance reply in English or Latin script (except unavoidable code/technical identifiers inside code blocks).\n"
+            "- Keep casual banter to 1 to 3 short sentences."
         )
     else:
         prompt_parts.append(
             "\n### CURRENT LANGUAGE: ENGLISH\n"
-            "- Reply in warm, natural, casual English (1 to 3 sentences for casual banter; answer thoroughly for questions).\n"
-            "- Chat like a real female best friend."
+            "- Reply in warm, natural, casual English (1 to 3 sentences for casual banter; clear step-by-step help for questions)."
         )
 
     if extra_context:
