@@ -120,7 +120,6 @@ def train_lora(
         learning_rate=learning_rate,
         weight_decay=0.01,
         warmup_steps=10,
-        logging_dir=str(logs_dir),
         logging_steps=10,
         eval_strategy="epoch",
         save_strategy="epoch",
