@@ -4,6 +4,7 @@ Stores episodic chat history and long-term user preferences using SQLite.
 Supports full CRUD operations and automatic preference extraction.
 """
 
+import os
 import sqlite3
 import re
 import json
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
-DB_PATH = PROJECT_ROOT / "memory" / "terra_memory.db"
+DB_PATH = Path("/tmp/terra_memory.db") if os.environ.get("VERCEL") else (PROJECT_ROOT / "memory" / "terra_memory.db")
 
 class MemoryStore:
     """

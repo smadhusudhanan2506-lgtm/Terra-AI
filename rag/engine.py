@@ -14,8 +14,8 @@ from typing import List, Dict, Any, Optional
 from rag.document_loader import DocumentLoader
 
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
-KNOWLEDGE_DB_PATH = PROJECT_ROOT / "rag" / "knowledge.db"
-DOCUMENTS_DIR = PROJECT_ROOT / "rag" / "documents"
+KNOWLEDGE_DB_PATH = Path("/tmp/knowledge.db") if os.environ.get("VERCEL") else (PROJECT_ROOT / "rag" / "knowledge.db")
+DOCUMENTS_DIR = Path("/tmp/rag_documents") if os.environ.get("VERCEL") else (PROJECT_ROOT / "rag" / "documents")
 
 class RAGEngine:
     """

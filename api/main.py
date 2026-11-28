@@ -3,6 +3,7 @@ TERRA AI - Production FastAPI Backend
 Exposes all core AI endpoints: chat, streaming, memory, RAG, model training, and telemetry.
 """
 
+import base64
 import os
 import sys
 import json
@@ -360,9 +361,12 @@ async def synthesize_speech(req: VoiceSynthesizeRequest):
         generated_path = Path(await orchestrator.tts.synthesize_to_file(req.text))
         filename = generated_path.name
         engine_used = "geetha-anitha" if filename.endswith(".wav") else "edge-tts"
+        mime = "audio/wav" if filename.endswith(".wav") else "audio/mpeg"
+        audio_b64 = base64.b64encode(generated_path.read_bytes()).decode("ascii")
         return {
             "status": "success",
             "audio_url": f"/api/voice/audio/{filename}",
+            "audio_base64": f"data:{mime};base64,{audio_b64}",
             "filename": filename,
             "engine": engine_used,
             "emotion": modulation.get("emotion", "friendly")

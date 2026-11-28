@@ -220,12 +220,12 @@ export default function App() {
       }
 
       const data = await res.json();
-      if (!data.audio_url) {
+      if (!data.audio_base64 && !data.audio_url) {
         setIsSpeaking(false);
         return;
       }
 
-      const audioUrl = `${API_BASE}${data.audio_url}`;
+      const audioUrl = data.audio_base64 || `${API_BASE}${data.audio_url}`;
       const audio = new Audio(audioUrl);
       currentAudioRef.current = audio;
 

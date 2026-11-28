@@ -26,7 +26,7 @@ from voice.player import AudioPlayer
 from voice.geetha_engine import GeethaTTSEngine
 from personality.router import PersonalityRouter
 
-AUDIO_CACHE_DIR = PROJECT_ROOT / "voice" / "cache"
+AUDIO_CACHE_DIR = Path("/tmp/terra_voice_cache") if os.environ.get("VERCEL") else (PROJECT_ROOT / "voice" / "cache")
 
 # Regex matching all Unicode emoji characters, symbols, and pictographs
 EMOJI_PATTERN = re.compile(
