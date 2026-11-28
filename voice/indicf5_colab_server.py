@@ -21,6 +21,7 @@ _model = None
 def get_model():
     global _model
     if _model is None:
+        import torch
         token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
         _model = AutoModel.from_pretrained(
             "ai4bharat/IndicF5",
@@ -28,6 +29,10 @@ def get_model():
             low_cpu_mem_usage=False,
             token=token,
         )
+        if hasattr(_model, "ema_model") and hasattr(_model.ema_model, "_orig_mod"):
+            _model.ema_model = _model.ema_model._orig_mod
+        if torch.cuda.is_available():
+            _model = _model.to("cuda")
     return _model
 
 
