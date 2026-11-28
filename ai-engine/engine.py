@@ -8,6 +8,9 @@ import json
 import os
 import time
 import sys
+import uuid
+import random
+import logging
 from pathlib import Path
 from typing import Generator, Optional, Dict, Any, List
 import httpx
@@ -17,6 +20,37 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from training.config import config
 from personality.router import PersonalityRouter
+
+logger = logging.getLogger("terra.groq")
+
+
+class ProviderError(Exception):
+    """Sanitized base exception for cloud AI providers."""
+    def __init__(self, message: str, status_code: int = 502, category: str = "provider_error"):
+        super().__init__(message)
+        self.status_code = status_code
+        self.category = category
+
+
+class ProviderRateLimitError(ProviderError):
+    def __init__(self, message: str = "Rate limit reached. Please wait a moment before sending another message."):
+        super().__init__(message, status_code=429, category="rate_limit")
+
+
+class ProviderUnavailableError(ProviderError):
+    def __init__(self, message: str = "AI service is temporarily unavailable. Please try again shortly."):
+        super().__init__(message, status_code=503, category="service_unavailable")
+
+
+class ProviderTimeoutError(ProviderError):
+    def __init__(self, message: str = "AI generation timed out. Please try again."):
+        super().__init__(message, status_code=504, category="timeout")
+
+
+def _log_audit_telemetry(req_id: str, duration_sec: float, status_code: int, category: Optional[str] = None) -> None:
+    """Logs request metadata strictly without private conversation messages or secret values."""
+    cat = f" category={category}" if category else ""
+    logger.info(f"[GROQ_AUDIT] req_id={req_id} duration_sec={duration_sec:.2f} status={status_code}{cat}")
 
 class TerraEngine:
     """
@@ -151,6 +185,17 @@ class TerraEngine:
 
         # Cloud API path when PREFER_CLOUD_LLM=1 or local Ollama is unavailable
         if os.environ.get("PREFER_CLOUD_LLM") == "1" or not self.is_service_available():
+            groq_key = os.environ.get("GROQ_API_KEY")
+            if groq_key:
+                # Direct streaming from Groq
+                try:
+                    for chunk in self._groq_chat_stream_with_retries(formatted_messages, tuned_temp, max_tokens, start_time):
+                        yield chunk
+                    return
+                except Exception as e:
+                    logger.warning(f"[GROQ_STREAM_FAIL] Falling back to sync completion: {e.__class__.__name__}")
+
+            # Fallback to sync cloud completion if streaming failed or another cloud provider is used
             cloud_reply = self._cloud_chat_fallback(formatted_messages, tuned_temp, max_tokens)
             if cloud_reply is not None:
                 words = cloud_reply.split(" ")
@@ -197,6 +242,103 @@ class TerraEngine:
                     "total_time_sec": round(time.perf_counter() - start_time, 2)
                 }
 
+    def _groq_chat_stream_with_retries(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float,
+        max_tokens: int,
+        start_time: float
+    ) -> Generator[Dict[str, Any], None, None]:
+        """
+        Streams SSE tokens from Groq with bounded retries on transient connection/429/5xx errors.
+        Reads GROQ_API_KEY from environment; never logs private messages or secret keys.
+        """
+        groq_key = os.environ.get("GROQ_API_KEY")
+        if not groq_key:
+            raise ProviderError("Groq API key not configured.", status_code=500, category="config_missing")
+
+        model = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+        req_id = uuid.uuid4().hex[:8]
+        max_retries = 2
+
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True
+        }
+        headers = {
+            "Authorization": f"Bearer {groq_key}",
+            "Content-Type": "application/json"
+        }
+
+        for attempt in range(max_retries + 1):
+            t0 = time.perf_counter()
+            try:
+                with httpx.Client(timeout=httpx.Timeout(connect=5.0, read=45.0, write=10.0, pool=10.0)) as stream_client:
+                    with stream_client.stream(
+                        "POST",
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers=headers,
+                        json=payload
+                    ) as resp:
+                        if resp.status_code == 429:
+                            retry_after = resp.headers.get("retry-after")
+                            delay = min(float(retry_after), 5.0) if retry_after else (1.5 * (2 ** attempt) + random.uniform(0.1, 0.4))
+                            _log_audit_telemetry(req_id, time.perf_counter() - t0, 429, "rate_limit")
+                            if attempt < max_retries:
+                                time.sleep(delay)
+                                continue
+                            raise ProviderRateLimitError()
+
+                        if resp.status_code >= 500:
+                            delay = 1.0 * (2 ** attempt) + random.uniform(0.1, 0.3)
+                            _log_audit_telemetry(req_id, time.perf_counter() - t0, resp.status_code, "server_error")
+                            if attempt < max_retries:
+                                time.sleep(delay)
+                                continue
+                            raise ProviderUnavailableError()
+
+                        if resp.status_code != 200:
+                            _log_audit_telemetry(req_id, time.perf_counter() - t0, resp.status_code, "client_error")
+                            raise ProviderError("Failed to communicate with AI provider.", status_code=resp.status_code)
+
+                        _log_audit_telemetry(req_id, time.perf_counter() - t0, 200)
+
+                        for line in resp.iter_lines():
+                            line_str = line.strip()
+                            if not line_str or line_str == "data: [DONE]":
+                                continue
+                            if line_str.startswith("data: "):
+                                try:
+                                    chunk = json.loads(line_str[6:])
+                                    delta = chunk.get("choices", [{}])[0].get("delta", {})
+                                    content = delta.get("content", "")
+                                    if content:
+                                        yield {
+                                            "token": content,
+                                            "done": False,
+                                            "tok_per_sec": 45.0,
+                                            "total_time_sec": round(time.perf_counter() - start_time, 2)
+                                        }
+                                except Exception:
+                                    continue
+
+                        yield {
+                            "token": "",
+                            "done": True,
+                            "tok_per_sec": 45.0,
+                            "total_time_sec": round(time.perf_counter() - start_time, 2)
+                        }
+                        return
+            except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout) as e:
+                _log_audit_telemetry(req_id, time.perf_counter() - t0, 504, "timeout")
+                if attempt < max_retries:
+                    time.sleep(1.0 * (2 ** attempt) + random.uniform(0.1, 0.3))
+                    continue
+                raise ProviderTimeoutError()
+
     def _cloud_chat_fallback(
         self,
         messages: List[Dict[str, str]],
@@ -204,27 +346,60 @@ class TerraEngine:
         max_tokens: int
     ) -> Optional[str]:
         """
-        Optional cloud LLM fallback (Groq / OpenAI / Gemini) when deployed on Render
-        without a local Ollama server. Reads keys strictly from environment variables.
+        Server-side cloud LLM inference (Groq / OpenAI / Gemini) with bounded retries on transient errors.
+        Reads keys strictly from environment variables without logging private conversations.
         """
         groq_key = os.environ.get("GROQ_API_KEY")
         openai_key = os.environ.get("OPENAI_API_KEY")
         gemini_key = os.environ.get("GEMINI_API_KEY")
 
         if groq_key:
-            resp = self.client.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {groq_key}"},
-                json={
-                    "model": os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"),
-                    "messages": messages,
-                    "temperature": temperature,
-                    "max_tokens": max_tokens,
-                },
-                timeout=60.0,
-            )
-            resp.raise_for_status()
-            return resp.json()["choices"][0]["message"]["content"].strip()
+            model = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+            req_id = uuid.uuid4().hex[:8]
+            max_retries = 2
+            for attempt in range(max_retries + 1):
+                t0 = time.perf_counter()
+                try:
+                    resp = self.client.post(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {groq_key}"},
+                        json={
+                            "model": model,
+                            "messages": messages,
+                            "temperature": temperature,
+                            "max_tokens": max_tokens,
+                        },
+                        timeout=40.0,
+                    )
+                    if resp.status_code == 429:
+                        retry_after = resp.headers.get("retry-after")
+                        delay = min(float(retry_after), 5.0) if retry_after else (1.5 * (2 ** attempt) + random.uniform(0.1, 0.4))
+                        _log_audit_telemetry(req_id, time.perf_counter() - t0, 429, "rate_limit")
+                        if attempt < max_retries:
+                            time.sleep(delay)
+                            continue
+                        raise ProviderRateLimitError()
+
+                    if resp.status_code >= 500:
+                        delay = 1.0 * (2 ** attempt) + random.uniform(0.1, 0.3)
+                        _log_audit_telemetry(req_id, time.perf_counter() - t0, resp.status_code, "server_error")
+                        if attempt < max_retries:
+                            time.sleep(delay)
+                            continue
+                        raise ProviderUnavailableError()
+
+                    if resp.status_code != 200:
+                        _log_audit_telemetry(req_id, time.perf_counter() - t0, resp.status_code, "client_error")
+                        raise ProviderError("Failed to communicate with AI provider.", status_code=resp.status_code)
+
+                    _log_audit_telemetry(req_id, time.perf_counter() - t0, 200)
+                    return resp.json()["choices"][0]["message"]["content"].strip()
+                except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout) as e:
+                    _log_audit_telemetry(req_id, time.perf_counter() - t0, 504, "timeout")
+                    if attempt < max_retries:
+                        time.sleep(1.0 * (2 ** attempt) + random.uniform(0.1, 0.3))
+                        continue
+                    raise ProviderTimeoutError()
 
         if openai_key:
             resp = self.client.post(
@@ -236,10 +411,10 @@ class TerraEngine:
                     "temperature": temperature,
                     "max_tokens": max_tokens,
                 },
-                timeout=60.0,
+                timeout=40.0,
             )
-            resp.raise_for_status()
-            return resp.json()["choices"][0]["message"]["content"].strip()
+            if resp.status_code == 200:
+                return resp.json()["choices"][0]["message"]["content"].strip()
 
         if gemini_key:
             sys_text = "\n".join(m["content"] for m in messages if m["role"] == "system")
@@ -258,10 +433,10 @@ class TerraEngine:
                     "contents": contents,
                     "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
                 },
-                timeout=60.0,
+                timeout=40.0,
             )
-            resp.raise_for_status()
-            return resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            if resp.status_code == 200:
+                return resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
 
         return None
 
@@ -278,9 +453,15 @@ class TerraEngine:
             full_text.append(chunk["token"])
             if chunk["done"]:
                 stats = chunk
+
+        # Report actual cloud model if running via Groq cloud
+        active_model = self.model_name
+        if (os.environ.get("PREFER_CLOUD_LLM") == "1" or not self.is_service_available()) and os.environ.get("GROQ_API_KEY"):
+            active_model = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+
         return {
             "response": "".join(full_text),
             "tok_per_sec": stats.get("tok_per_sec", 0.0),
             "total_time_sec": stats.get("total_time_sec", 0.0),
-            "model": self.model_name
+            "model": active_model
         }

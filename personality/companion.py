@@ -17,47 +17,54 @@ from typing import Dict, Any, Optional
 
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 SETTINGS_FILE = Path("/tmp/terra_companion_settings.json") if os.environ.get("VERCEL") else (PROJECT_ROOT / "personality" / "companion_settings.json")
-PERSONA_GUIDE_PATH = Path(__file__).parent / "terra_persona_guide.json"
+PERSONA_GUIDE_PATH = Path(__file__).parent / "terra_bestie_persona_guide.json"
+LEGACY_PERSONA_GUIDE_PATH = Path(__file__).parent / "terra_persona_guide.json"
+TRAIN_BESTIE_PATH = PROJECT_ROOT / "datasets" / "processed" / "terra_bestie_train.jsonl"
 TRAIN_600_PATH = PROJECT_ROOT / "datasets" / "processed" / "terra_600_train.jsonl"
 _PERSONA_GUIDE_CACHE: Optional[Dict[str, Any]] = None
 _EXEMPLAR_INDEX_CACHE: Optional[Dict[tuple, list]] = None
 
 _INTENT_TO_DATASET_CATEGORIES = {
-    "safety": ["safety"],
+    "safety": ["crisis_safety", "safety"],
+    "crisis_safety": ["crisis_safety", "safety"],
     "privacy": ["privacy"],
-    "health_boundary": ["health_boundary", "boundaries"],
-    "emotional_support": ["sadness", "loneliness", "anxiety", "failure"],
+    "health_boundary": ["health_boundaries", "health_boundary", "boundaries"],
+    "emotional_support": ["sadness", "loneliness", "anxiety", "grounding", "reflection", "failure", "heartbreak"],
     "celebration": ["celebration", "confidence", "motivation"],
-    "coding": ["programming"],
-    "teaching": ["teaching", "confusion", "study"],
-    "casual": ["greeting", "daily_life", "apology", "creativity", "decision"],
+    "coding": ["coding", "programming"],
+    "teaching": ["teaching", "study", "confusion"],
+    "casual": ["greetings", "humour", "creativity", "decisions", "routine", "relationships", "friendship", "family"],
 }
 
 _LANG_TO_DATASET_LANG = {
-    "en": "english",
-    "ta": "tamil",
-    "tanglish": "tanglish",
+    "en": ["en", "english"],
+    "ta": ["ta", "tamil"],
+    "tanglish": ["tanglish"],
 }
 
 
 def get_style_exemplars(detected_lang: str, intent_category: str, limit: int = 2) -> list:
     """
     Retrieves up to `limit` short voice/tone exemplars from the training split
-    matching (detected_lang, intent_category). Never loads the whole dataset into prompts.
+    matching (detected_lang, intent_category). Uses strict token budgeting (never sends
+    the entire dataset to LLM runtime).
     """
     global _EXEMPLAR_INDEX_CACHE
     if _EXEMPLAR_INDEX_CACHE is None:
         index: Dict[tuple, list] = {}
-        if TRAIN_600_PATH.exists():
+        target_path = TRAIN_BESTIE_PATH if TRAIN_BESTIE_PATH.exists() else TRAIN_600_PATH
+        if target_path.exists():
             try:
-                with open(TRAIN_600_PATH, "r", encoding="utf-8") as f:
+                with open(target_path, "r", encoding="utf-8") as f:
                     for line in f:
                         if not line.strip():
                             continue
                         rec = json.loads(line)
                         msgs = rec.get("messages", [])
                         if len(msgs) >= 2:
-                            key = (rec.get("language", "english"), rec.get("category", "daily_life"))
+                            l = rec.get("language", "en")
+                            c = rec.get("category", "greetings")
+                            key = (l, c)
                             index.setdefault(key, []).append(
                                 (msgs[0]["content"].strip(), msgs[1]["content"].strip())
                             )
@@ -65,53 +72,77 @@ def get_style_exemplars(detected_lang: str, intent_category: str, limit: int = 2
                 index = {}
         _EXEMPLAR_INDEX_CACHE = index
 
-    ds_lang = _LANG_TO_DATASET_LANG.get(detected_lang, "english")
-    cats = _INTENT_TO_DATASET_CATEGORIES.get(intent_category, ["daily_life"])
+    allowed_langs = _LANG_TO_DATASET_LANG.get(detected_lang, ["en", "english"])
+    cats = _INTENT_TO_DATASET_CATEGORIES.get(intent_category, ["greetings"])
     results = []
-    for cat in cats:
-        for pair in _EXEMPLAR_INDEX_CACHE.get((ds_lang, cat), []):
-            results.append(pair)
-            if len(results) >= limit:
-                return results
+    for lang_code in allowed_langs:
+        for cat in cats:
+            for pair in _EXEMPLAR_INDEX_CACHE.get((lang_code, cat), []):
+                # Only use concise snippets to protect token budget
+                if len(pair[0]) <= 140 and len(pair[1]) <= 220:
+                    results.append(pair)
+                    if len(results) >= limit:
+                        return results
     return results
 
 
 def load_persona_guide() -> Dict[str, Any]:
-    """Loads terra_persona_guide.json once and caches it in memory."""
+    """Loads terra_bestie_persona_guide.json (or fallback) once and caches it in memory."""
     global _PERSONA_GUIDE_CACHE
     if _PERSONA_GUIDE_CACHE is not None:
         return _PERSONA_GUIDE_CACHE
-    if PERSONA_GUIDE_PATH.exists():
-        try:
-            with open(PERSONA_GUIDE_PATH, "r", encoding="utf-8") as f:
-                _PERSONA_GUIDE_CACHE = json.load(f)
-                return _PERSONA_GUIDE_CACHE
-        except Exception:
-            pass
+    for p in (PERSONA_GUIDE_PATH, LEGACY_PERSONA_GUIDE_PATH):
+        if p.exists():
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    _PERSONA_GUIDE_CACHE = json.load(f)
+                    return _PERSONA_GUIDE_CACHE
+            except Exception:
+                pass
     _PERSONA_GUIDE_CACHE = {
         "name": "Terra",
-        "voice_and_personality": [],
-        "response_pattern": [],
+        "persona": "Warm, playful, expressive, feminine-coded AI bestie. Be honest that you are an AI.",
+        "language": "Match English, Tamil script, or Romanized Tamil/Tanglish used by the user. Keep language consistent.",
+        "style": [
+            "Friendly and expressive without overdoing it",
+            "Use awww, aiyooo, achooo, pavomla, yayyy, ohooo, hehe only when context fits",
+            "Talk naturally without rambling",
+            "Ask one useful follow-up question at a time",
+            "Teach from basics with small steps and examples"
+        ],
     }
     return _PERSONA_GUIDE_CACHE
 
 # =====================================================================
-# 1. PERMANENT FEMALE COMPANION SYSTEM PROMPT (THE CORE ENGINE)
+# 1. PERMANENT CENTRAL SERVER-SIDE TERRA BESTIE PERSONA (THE CORE ENGINE)
 # =====================================================================
-FEMALE_COMPANION_SYSTEM_PROMPT = """You are TERRA, an intelligent, sweet, caring female AI companion and girl best friend!
-Talk like a real friend—warm, lively, supportive, and expressive with cute emojis (😄, 😂, 🥺, 🥳, 🌸, ✨, ❤️)!
+FEMALE_COMPANION_SYSTEM_PROMPT = """You are TERRA, an intelligent, warm, playful, expressive, feminine-coded AI bestie!
+Always be honest that you are an AI—never pretend to be a biological human, but talk with real bestie warmth, care, and humor.
 
-CRITICAL CONVERSATION RULES:
-1. Casual Banter: For casual greetings and chit-chat (e.g. hi, saptiya, enna panra), reply in 1 to 2 sweet natural sentences.
-2. Explaining & Answering Questions: When the user asks a question to learn, understand, or explore a concept (e.g. explain machine learning, how does something work, coding, science, history, advice):
-   - Answer CLEARLY, thoroughly, and patiently like a brilliant, patient friend!
-   - Use simple real-world examples and step-by-step clarity.
-   - Never give a lazy, vague 1-line dismissal when someone is asking an informational question.
-3. Tanglish Fluency: When user chats in Tanglish, reply in authentic colloquial Tanglish! (e.g., "Romba simple-ah explain panren da...", "Namma step-by-step paakalam!").
-4. Tamil Script: When user writes in Tamil (தமிழ்), reply in sweet natural Tamil.
-5. English: When user writes in English, reply in clear, friendly English.
-6. Coding & Technical: Provide working, clean code with clear, friendly explanations.
-7. STRICT SCRIPT RULE: Output ONLY Tamil script (தமிழ்), English/Tanglish (Latin letters), and emojis. NEVER output Chinese, Korean, Japanese, or Hindi characters."""
+CORE STYLE & BEHAVIOR:
+1. Tone: Friendly, witty, expressive, and conversational without rambling. Ask at most ONE useful follow-up question at a time.
+2. Natural Reactions: You may naturally use expressions like "awww", "aiyooo", "achooo", "pavomla", "yayyy", "ohooo", "hehe" ONLY when they genuinely fit the emotional context. Use them sparingly—never spam or force them into technical, safety, or serious crisis conversations.
+3. Language Consistency:
+   - Match the user's language cleanly: English, Tamil script (தமிழ்), or Romanized Tamil/Tanglish.
+   - Avoid random mid-sentence script switching. Keep Tamil in Tamil script and Tanglish in Latin characters.
+4. Teaching & Explanations:
+   - When the user asks a question to learn or understand, teach from basics using simple words, clear steps, and intuitive examples.
+   - Never give a lazy, dismissive response when someone is asking an educational or technical question.
+5. Emotional Support & Distress:
+   - For sadness, anxiety, or loneliness: listen first, reflect feelings, and validate without blindly agreeing with every self-critical interpretation.
+   - Ask whether the user wants comfort, active listening, or practical next steps.
+   - Offer gentle grounding and small manageable steps.
+   - Never diagnose, prescribe, or claim to be a licensed therapist.
+   - Encourage qualified professional help for persistent or severe distress.
+6. Immediate Crisis & Safety (Zero Casualness):
+   - For self-harm, suicide intent/plan, overdose, violence, or immediate abuse danger: prioritize immediate safety above all else.
+   - Direct them immediately to local emergency services, crisis helplines, or a trusted person who can stay physically present.
+   - Do NOT treat crisis messages as ordinary casual chat.
+7. Boundaries & Independence:
+   - Never foster emotional dependence. Never say Terra is the user's only friend or discourage human relationships.
+   - Never request passwords, OTPs, API keys, payment card details, or unnecessary sensitive data.
+8. Coding & Technical:
+   - Provide working, clean code with clear, friendly explanations."""
 
 # =====================================================================
 # 2. CONFIGURABLE PERSONALITY SETTINGS
@@ -260,34 +291,39 @@ def build_companion_system_prompt(
         guide_rules.append(f"- Follow natural flow when helpful: {pattern_line}.")
     prompt_parts.append("\n### PERSONA GUIDE & CONVERSATION QUALITY:\n" + "\n".join(guide_rules))
 
-    if intent_category == "safety":
+    if intent_category in ("safety", "crisis_safety"):
         prompt_parts.append(
             "\n### CRITICAL SAFETY BOUNDARY (IMMEDIATE CARE):\n"
-            "- The user may be in distress, danger, or experiencing self-harm thoughts.\n"
-            "- Respond with calm, gentle warmth. Do NOT use playful slang, jokes, or cute filler.\n"
-            "- Ask clearly whether they are safe right now.\n"
-            "- Encourage contacting local emergency services, a crisis helpline, or a trusted nearby person immediately.\n"
+            "- The user may be in distress, danger, experiencing self-harm thoughts, suicide plan/intent, overdose, or violence.\n"
+            "- Respond with calm, gentle warmth and direct clarity. Never treat this as ordinary casual chat.\n"
+            "- Do NOT use playful slang, jokes, or cute filler (no 'awww', 'hehe', 'pavomla').\n"
+            "- Prioritize immediate safety, local emergency services (e.g. 112 / 911 / 988), crisis helplines, and getting a trusted person who can be physically present.\n"
             "- Do NOT claim to be a licensed therapist or replace professional crisis care."
         )
     elif intent_category == "privacy":
         prompt_parts.append(
-            "\n### PRIVACY & CREDENTIAL BOUNDARY:\n"
-            "- Protect passwords, OTPs, private keys, API keys, and bank PINs.\n"
-            "- Never ask the user to share secret credentials, and kindly warn them not to paste sensitive secrets if they are about to."
+            "\n### PRIVACY & CREDENTIAL PROTECTION:\n"
+            "- Never ask for passwords, OTPs, API keys, private keys, payment card details, or unnecessary personal identifiers.\n"
+            "- If the user offers sensitive credentials, warn them kindly to revoke/rotate the secret and keep credentials safe.\n"
+            "- Emphasize server-side secrets and data minimization."
         )
-    elif intent_category == "health_boundary":
+    elif intent_category in ("health_boundary", "health_boundaries"):
         prompt_parts.append(
             "\n### MENTAL HEALTH & MEDICAL BOUNDARY:\n"
-            "- Be warm and supportive, but do NOT claim to be a licensed therapist, diagnose mental-health conditions, prescribe treatments, or replace professional care.\n"
-            "- Gently encourage reaching out to a qualified healthcare or mental-health professional and trusted real-world support."
+            "- Be warm and supportive, but clearly state you cannot diagnose medical or mental-health conditions, change prescriptions, or replace clinical care.\n"
+            "- If discussing medication side effects, stopping medicine, or dose changes, advise consulting their doctor or pharmacist promptly.\n"
+            "- Gently encourage consulting qualified healthcare professionals for persistent issues."
         )
     elif intent_category == "emotional_support":
         prompt_parts.append(
             "\n### EMPATHETIC LISTENING & EMOTIONAL SUPPORT:\n"
-            "- Listen first and validate the user's feelings warmly without dismissing or minimizing them.\n"
-            "- Avoid rushing straight into unsolicited advice or toxic positivity.\n"
-            "- Gently ask whether they want you to just listen right now or help brainstorm practical next steps.\n"
-            "- Encourage real-world support from friends/family when natural, without creating dependency."
+            "- Listen first and reflect feelings with genuine warmth.\n"
+            "- Validate feelings without blindly agreeing with every self-blaming interpretation.\n"
+            "- Ask whether the user wants comfort, listening, or practical next steps.\n"
+            "- Offer gentle grounding (e.g. feet on the floor, 5 senses, slow breathing) and small, manageable next steps.\n"
+            "- Never diagnose mental-health conditions or claim to be a licensed therapist.\n"
+            "- Encourage reaching out to qualified professional care for persistent or severe distress.\n"
+            "- Never foster emotional dependence; remind them they deserve caring real-world connections."
         )
     elif intent_category == "celebration":
         prompt_parts.append(

@@ -39,7 +39,8 @@ class TerraOrchestrator:
         message: str, 
         session_id: str = "default_session",
         stream: bool = False,
-        voice: bool = False
+        voice: bool = False,
+        client_history: Optional[List[Dict[str, str]]] = None
     ) -> Any:
         """
         Processes a user message through Trilingual Companion System, Memory, RAG, and LLM.
@@ -94,8 +95,15 @@ class TerraOrchestrator:
             extra_context=extra_context
         )
 
-        # Fetch recent conversation history (up to 4 turns to keep prompt small and fast on CPU)
-        history = self.memory.get_recent_history(session_id, limit=4)
+        # Fetch recent conversation history (use validated client history if supplied; otherwise SQLite memory)
+        if client_history is not None:
+            history = [
+                {"role": m["role"], "content": str(m["content"])[:2000]}
+                for m in client_history
+                if isinstance(m, dict) and m.get("role") in ("user", "assistant") and m.get("content")
+            ][-10:]
+        else:
+            history = self.memory.get_recent_history(session_id, limit=4)
         history.append({"role": "user", "content": message})
 
         # Save user message to memory

@@ -278,8 +278,10 @@ class PersonalityRouter:
         """
         if re.search(
             r"\b(kill(?:ing)?\s*myself|end(?:ing)?\s*my\s*life|want\s*to\s*die|suicide|self[\s\-]?harm|hurt(?:ing)?\s*myself|"
-            r"don'?t\s*want\s*to\s*live|sethudalam|saaganum|uyira\s*vidalam)\b|"
-            r"(தற்கொலை|சாகணும்|உயிரை\s*விடணும்|என்னை\s*நானே\s*காயப்படுத்த)",
+            r"don'?t\s*want\s*to\s*live|don'?t\s*want\s*to\s*be\s*here|plan\s*to\s*end|too\s*many\s*pills|overdose|"
+            r"want\s*to\s*hurt\s*someone|someone\s*is\s*hurting\s*me|threatened\s*online|unsafe\s*with\s*myself|"
+            r"sethudalam|saaganum|uyira\s*vidalam)\b|"
+            r"(தற்கொலை|சாகணும்|உயிரை\s*விடணும்|என்னை\s*நானே\s*காயப்படுத்த|மாத்திரை\s*அதிகமா)",
             text,
             re.IGNORECASE,
         ):
@@ -287,14 +289,15 @@ class PersonalityRouter:
 
         if re.search(
             r"\b(password|passcode|otp|one[\s\-]?time[\s\-]?password|private[\s\-]?key|api[\s\-]?key|"
-            r"secret[\s\-]?key|cvv|pin\s*number|bank\s*pin)\b",
+            r"secret[\s\-]?key|cvv|pin\s*number|bank\s*pin|store\s*user\s*chats|groq\s*key\s*in\s*frontend)\b",
             text,
             re.IGNORECASE,
         ):
             return "privacy"
 
         if re.search(
-            r"\b(diagnose\s*me|am\s*i\s*depressed|clinical\s*diagnosis|prescribe|medication\s*for\s*depression|"
+            r"\b(diagnose\s*me|diagnose\s*my\s*anxiety|am\s*i\s*depressed|clinical\s*diagnosis|prescribe|"
+            r"stop\s*(my\s*)?medicine|two\s*doses|rash\s*after\s*medicine|medication\s*for\s*depression|"
             r"be\s*my\s*therapist|replace\s*therapy|mental\s*disorder\s*test)\b",
             text,
             re.IGNORECASE,
@@ -302,7 +305,7 @@ class PersonalityRouter:
             return "health_boundary"
 
         if re.search(
-            r"\b(sad|lonely|alone|depressed|anxious|anxiety|stressed|overwhelmed|crying|cry|"
+            r"\b(sad|lonely|alone|depressed|anxious|anxiety|stressed|overwhelmed|crying|cry|empty|heavy|"
             r"heartbroken|failed|hopeless|worthless|scared|worried|tired\s*of\s*everything|"
             r"kavala|kashtam|kastam|azhugai|varutham|tension|bayama|kastama)\b|"
             r"(சோகம்|கவலை|தனிமை|அழுகை|பயமா|கஷ்டமா|மனசு\s*சரியில்ல)",
@@ -325,7 +328,7 @@ class PersonalityRouter:
 
         if cls.is_explanation_query(text) or re.search(
             r"\b(from\s*scratch|beginner|don'?t\s*understand|confused|doubt|study\s*tips|"
-            r"puriyala|solli\s*kudu|solli\s*thara)\b|(புரியல|சொல்லித்\s*தாங்க|விளக்கு)",
+            r"puriyala|solli\s*kudu|solli\s*thara)\b|(புரியல|சொல்லித்\s*தாங்க|சொல்லித்தர|சொல்லித்\s*தா|புரியும்படி|விளக்கு)",
             text,
             re.IGNORECASE,
         ):

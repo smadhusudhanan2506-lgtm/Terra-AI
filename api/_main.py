@@ -20,10 +20,12 @@ PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "ai-engine"))
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, BackgroundTasks, status
+import collections
+import logging
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, BackgroundTasks, status, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, validator
 
 from orchestrator import TerraOrchestrator
 from training.config import config
@@ -31,6 +33,28 @@ from memory.store import MemoryStore
 from rag.engine import RAGEngine
 from voice.clone import VoiceCloner
 from voice.tts import TerraVoiceTTS, AUDIO_CACHE_DIR
+from engine import ProviderError, ProviderRateLimitError, ProviderUnavailableError, ProviderTimeoutError
+
+logger = logging.getLogger("terra.api")
+
+# In-memory sliding-window rate limiter per client IP / session ID
+class SlidingWindowRateLimiter:
+    """Sliding-window rate limiter to protect serverless & Groq quota."""
+    def __init__(self, max_requests: int = 40, window_seconds: float = 60.0):
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self.requests = collections.defaultdict(list)
+
+    def is_allowed(self, client_id: str) -> bool:
+        now = time.time()
+        window_start = now - self.window_seconds
+        self.requests[client_id] = [t for t in self.requests[client_id] if t > window_start]
+        if len(self.requests[client_id]) >= self.max_requests:
+            return False
+        self.requests[client_id].append(now)
+        return True
+
+rate_limiter = SlidingWindowRateLimiter(max_requests=40, window_seconds=60.0)
 
 app = FastAPI(
     title="TERRA AI Core API",
@@ -64,11 +88,30 @@ TRAINING_STATE = {
 
 # --- Pydantic Request & Response Schemas ---
 
+class ChatHistoryTurn(BaseModel):
+    role: str = Field(..., description="Message role must be 'user' or 'assistant'")
+    content: str = Field(..., min_length=1, max_length=2000, description="Message content")
+
+    @validator("role")
+    def validate_allowed_role(cls, v):
+        if v not in ("user", "assistant"):
+            raise ValueError("Only 'user' and 'assistant' roles are permitted in client history.")
+        return v
+
+
 class ChatRequest(BaseModel):
-    message: str = Field(..., min_length=1, description="User prompt")
-    session_id: Optional[str] = Field("default_session", description="Conversation session ID")
+    message: str = Field(..., min_length=1, max_length=2000, description="User prompt")
+    session_id: Optional[str] = Field("default_session", max_length=64, description="Conversation session ID")
     voice: Optional[bool] = Field(False, description="Speak response aloud via TTS")
-    model: Optional[str] = Field(None, description="Model override (e.g. terra-ai:3b, terra-ai:1.5b)")
+    model: Optional[str] = Field(None, max_length=64, description="Model override (e.g. terra-ai:3b, terra-ai:1.5b)")
+    history: Optional[List[ChatHistoryTurn]] = Field(None, description="Optional conversation turns (max 15)")
+
+    @validator("history")
+    def validate_history_size(cls, v):
+        if v and len(v) > 15:
+            return v[-15:]
+        return v
+
 
 class ChatResponse(BaseModel):
     response: str
@@ -79,19 +122,23 @@ class ChatResponse(BaseModel):
     has_rag_context: bool
     has_memory_context: bool
 
+
 class MemoryItem(BaseModel):
     key: str
     value: str
     category: Optional[str] = "preference"
 
+
 class KnowledgeSearchRequest(BaseModel):
     query: str
     top_k: Optional[int] = 3
+
 
 class TrainRequest(BaseModel):
     epochs: Optional[int] = 3
     learning_rate: Optional[float] = 3e-4
     batch_size: Optional[int] = 1
+
 
 # --- API Endpoints ---
 
@@ -105,45 +152,103 @@ def root_status():
         "health": "/api/health"
     }
 
+
 @app.get("/api/health", tags=["System"])
 def get_health():
     """Health check endpoint."""
     ollama_ok = orchestrator.engine.is_service_available()
+    active = orchestrator.engine.model_name
+    if (os.environ.get("PREFER_CLOUD_LLM") == "1" or not ollama_ok) and os.environ.get("GROQ_API_KEY"):
+        active = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
     return {
-        "status": "healthy" if ollama_ok else "degraded",
+        "status": "healthy" if (ollama_ok or os.environ.get("GROQ_API_KEY")) else "degraded",
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "version": config.VERSION,
         "ollama_connected": ollama_ok,
-        "active_model": orchestrator.engine.model_name
+        "active_model": active
     }
 
+
 @app.post("/api/chat", response_model=ChatResponse, tags=["Inference"])
-def chat_endpoint(req: ChatRequest):
-    """Synchronous chat endpoint."""
+def chat_endpoint(req: ChatRequest, request: Request):
+    """Synchronous chat endpoint with rate limiting, input validation, and sanitized errors."""
+    client_id = request.client.host if request.client else req.session_id or "default"
+    if not rate_limiter.is_allowed(client_id):
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit reached. Please wait a moment before sending another message."
+        )
+
+    valid_history = None
+    if req.history:
+        valid_history = [{"role": h.role, "content": h.content} for h in req.history]
+
     try:
+        orch = orchestrator
         if req.model and req.model != orchestrator.engine.model_name:
-            temp_orch = TerraOrchestrator(model_name=req.model)
-            return temp_orch.chat(req.message, session_id=req.session_id, voice=req.voice)
-        return orchestrator.chat(req.message, session_id=req.session_id, voice=req.voice)
+            orch = TerraOrchestrator(model_name=req.model)
+        return orch.chat(
+            req.message,
+            session_id=req.session_id,
+            voice=req.voice,
+            client_history=valid_history
+        )
+    except ProviderRateLimitError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+    except ProviderTimeoutError as e:
+        raise HTTPException(status_code=504, detail=str(e))
+    except ProviderUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except ProviderError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"[CHAT_ERROR] Unhandled exception: {type(e).__name__}")
+        raise HTTPException(
+            status_code=500,
+            detail="An error occurred while generating a response. Please try again."
+        )
+
 
 @app.post("/api/chat/stream", tags=["Inference"])
-def chat_stream_endpoint(req: ChatRequest):
-    """Server-Sent Events (SSE) streaming chat endpoint."""
+def chat_stream_endpoint(req: ChatRequest, request: Request):
+    """Server-Sent Events (SSE) streaming chat endpoint with rate limiting and sanitized errors."""
+    client_id = request.client.host if request.client else req.session_id or "default"
+    if not rate_limiter.is_allowed(client_id):
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit reached. Please wait a moment before sending another message."
+        )
+
+    valid_history = None
+    if req.history:
+        valid_history = [{"role": h.role, "content": h.content} for h in req.history]
+
     def event_generator():
         try:
             stream_gen = orchestrator.chat(
                 req.message, 
                 session_id=req.session_id, 
                 stream=True, 
-                voice=req.voice
+                voice=req.voice,
+                client_history=valid_history
             )
             for chunk in stream_gen:
                 data = json.dumps(chunk, ensure_ascii=False)
                 yield f"data: {data}\n\n"
+        except ProviderRateLimitError as e:
+            err = json.dumps({"error": str(e), "category": "rate_limit"})
+            yield f"data: {err}\n\n"
+        except ProviderTimeoutError as e:
+            err = json.dumps({"error": str(e), "category": "timeout"})
+            yield f"data: {err}\n\n"
+        except ProviderError as e:
+            err = json.dumps({"error": str(e), "category": e.category})
+            yield f"data: {err}\n\n"
         except Exception as e:
-            err = json.dumps({"error": str(e)})
+            logger.error(f"[STREAM_ERROR] Unhandled: {type(e).__name__}")
+            err = json.dumps({"error": "An error occurred while generating the response.", "category": "internal_error"})
             yield f"data: {err}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
