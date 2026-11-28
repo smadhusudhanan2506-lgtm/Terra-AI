@@ -149,8 +149,8 @@ class TerraEngine:
         url = f"{self.base_url}/api/chat"
         start_time = time.perf_counter()
 
-        # Cloud API fallback when local Ollama is unavailable (e.g. Render deployment)
-        if not self.is_service_available():
+        # Cloud API path when PREFER_CLOUD_LLM=1 or local Ollama is unavailable
+        if os.environ.get("PREFER_CLOUD_LLM") == "1" or not self.is_service_available():
             cloud_reply = self._cloud_chat_fallback(formatted_messages, tuned_temp, max_tokens)
             if cloud_reply is not None:
                 words = cloud_reply.split(" ")
