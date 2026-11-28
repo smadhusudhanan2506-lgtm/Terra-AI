@@ -1,5 +1,5 @@
 {
-  "active_profile": "Priya Test",
+  "active_profile": "Terra Custom Tamil",
   "profiles": {
     "Priya Test": {
       "name": "Priya Test",
@@ -12,6 +12,22 @@
       "custom_pitch": "+3Hz",
       "custom_rate": "+0%",
       "created_at": "2026-11-22 21:40:34"
+    },
+    "Terra Custom Tamil": {
+      "name": "Terra Custom Tamil",
+      "sample_file": "voice\\custom_samples\\terra_custom_tamil_1795871140.ogg",
+      "gender": "female",
+      "language": "ta",
+      "duration_sec": 2.7,
+      "sample_rate": 44100,
+      "channels": 1,
+      "custom_pitch": "+3Hz",
+      "custom_rate": "+0%",
+      "created_at": "2026-11-28 18:35:40",
+      "ref_wav": "voice/custom_samples/terra_custom_tamil_ref.wav",
+      "ref_text": "ஹாய் மது, என்ன பண்றீங்க? எப்படி இருக்கீங்க? என்ன, மாடல் டெவலப் பண்ண போறேன்னு சொன்னீங்க. என் வாய்ஸ் தானே பர்பெக்ட்? நான் சொல்லிட்டே இருக்கேன் என் வாய்ஸ் தான் பர்பெக்ட்னுட்டு. ஆக்சுவலா கிரியேட் பண்ணி முடிச்ச பிறகு தான் தெரியும் என் வாய்ஸ் எவ்வளவு பர்பெக்ட்டா மேட்ச் ஆயிருக்கு அப்படின்னு.",
+      "en_ref_wav": "voice/custom_samples/terra_custom_english_ref.wav",
+      "en_ref_text": "Hi, hello, how is your day?"
     }
   }
 }

@@ -24,6 +24,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import edge_tts
 from voice.player import AudioPlayer
 from voice.geetha_engine import GeethaTTSEngine
+from voice.indicf5_engine import IndicF5Engine
 from personality.router import PersonalityRouter
 
 AUDIO_CACHE_DIR = Path("/tmp/terra_voice_cache") if os.environ.get("VERCEL") else (PROJECT_ROOT / "voice" / "cache")
@@ -165,6 +166,7 @@ class TerraVoiceTTS:
             adapter=getattr(config, "GEETHA_ADAPTER", "Dhevenddra/geetha-tts"),
             speaker=getattr(config, "GEETHA_SPEAKER", "anitha"),
         )
+        self.indicf5 = IndicF5Engine()
         AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
@@ -282,6 +284,26 @@ class TerraVoiceTTS:
         """
         spoken_text, voice, rate, pitch, emotion = self.prepare_humanized_speech_with_emotion(text)
         is_tamil_speech = (voice == self.voice_ta) or bool(re.search(r"[\u0B80-\u0BFF]", spoken_text))
+
+        # Route to IndicF5 zero-shot voice cloning when configured (uses uploaded custom voice sample)
+        if self.indicf5.is_configured():
+            wav_path = output_path
+            if not wav_path:
+                wav_path = str(AUDIO_CACHE_DIR / f"terra_clone_{int(time.time() * 1000)}.wav")
+            elif wav_path.endswith(".mp3"):
+                wav_path = wav_path[:-4] + ".wav"
+            try:
+                loop = asyncio.get_event_loop()
+                return await loop.run_in_executor(
+                    None,
+                    lambda: self.indicf5.synthesize_to_wav(
+                        spoken_text,
+                        wav_path,
+                        is_tamil=is_tamil_speech,
+                    ),
+                )
+            except Exception as clone_err:
+                print(f"[!] IndicF5 clone fallback ({voice}): {clone_err}")
 
         # Route Tamil/Tanglish speech to Geetha TTS (Anitha female voice) when configured & available
         if is_tamil_speech and self.tamil_engine == "geetha":
