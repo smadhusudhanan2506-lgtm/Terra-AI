@@ -107,7 +107,8 @@ WORD_TRANSLITERATION = {
     "innaiku": "இன்னைக்கு", "iniku": "இன்னைக்கு", "naalaiku": "நாளைக்கு", "ippo": "இப்போ",
     "aana": "ஆனா", "illana": "இல்லனா", "illa": "இல்ல", "aama": "ஆமா", "seri": "சரி",
     "panra": "பண்ற", "panreenga": "பண்றீங்க", "pandran": "பண்றேன்", "panren": "பண்றேன்",
-    "pannu": "பண்ணு", "pannunga": "பண்ணuங்க", "panniten": "பண்ணிட்டேன்", "panna": "பண்ண",
+    "pannu": "பண்ணு", "pannunga": "பண்ணுங்க", "panniten": "பண்ணிட்டேன்", "panna": "பண்ண",
+    "pannalam": "பண்ணலாம்", "pannidalam": "பண்ணிடலாம்", "panniduren": "பண்ணிடுறேன்",
     "pesalam": "பேசலாம்", "pesitu": "பேசிட்டு", "pesu": "பேசு", "pesura": "பேசுற", "pesa": "பேச",
     "solra": "சொல்ற", "sollu": "சொல்லு", "sollunga": "சொல்லுங்க", "solren": "சொல்றேன்",
     "theriyum": "தெரியும்", "theriyuma": "தெரியுமா", "puriyala": "புரியல", "puriyudhu": "புரியுது",
@@ -138,7 +139,16 @@ WORD_TRANSLITERATION = {
     "problem": "பிராப்ளம்", "answer": "ஆன்சர்", "question": "கொஸ்டின்", "please": "ப்ளீஸ்",
     "vechu": "வச்சு", "kathukalam": "கத்துக்கலாம்", "paakalam": "பார்க்கலாம்",
     "romba": "ரொம்ப", "konjam": "கொஞ்சம்", "aiyo": "ஐயோ", "aiyoo": "ஐயோ",
-    "aiyyo": "ஐயோ", "haha": "ஹாஹா", "hehe": "ஹீஹீ"
+    "aiyyo": "ஐயோ", "aiyooo": "ஐயோ", "achoo": "அச்சச்சோ", "achooo": "அச்சச்சோ",
+    "awww": "ஆவ்வ்", "aww": "ஆவ்வ்", "pavomla": "பாவம்ல", "yayyy": "யேய்ய்", "yay": "யேய்ய்",
+    "heyy": "ஹேய்", "heyyy": "ஹேய்", "hey": "ஹேய்", "hi": "ஹாய்", "madhu": "மது",
+    "haha": "ஹாஹா", "hehe": "ஹீஹீ",
+    "indha": "இந்த", "idhu": "இது", "oru": "ஒரு", "yaaro": "யாரோ",
+    "mattum": "மட்டும்", "dhaan": "தான்", "thaan": "தான்", "koodave": "கூடவே",
+    "theriyala": "தெரியல", "purinjidhu": "புரிஞ்சிது", "aagudhu": "ஆகுது", "varudhu": "வருது",
+    "bayama": "பயமா", "tension": "டென்ஷன்", "feel": "ஃபீல்", "nallaa": "நல்லா",
+    "irukke": "இருக்கே", "irukaanga": "இருக்காங்க", "irundha": "இருந்தா",
+    "ennachu": "என்னாச்சு", "ennaachu": "என்னாச்சு", "sari": "சரி"
 }
 
 class TerraVoiceTTS:
@@ -249,7 +259,7 @@ class TerraVoiceTTS:
         lang = PersonalityRouter.detect_language(raw_text)
 
         # 3. Transliterate Tanglish to native spoken Tamil phonetics
-        if lang == "tanglish" or re.search(r"\b(da|di|enna|epdi|nalla|iruka|iruken|semma|saptiya)\b", raw_text, re.IGNORECASE):
+        if lang == "tanglish" or re.search(r"\b(da|di|enna|epdi|nalla|iruka|iruken|semma|saptiya|konjam|romba|pannalam|sollunga)\b", raw_text, re.IGNORECASE):
             spoken_text = self.transliterate_tanglish_to_tamil(raw_text)
             voice = self.voice_ta
         elif lang == "ta" or re.search(r"[\u0B80-\u0BFF]", raw_text):
@@ -259,6 +269,20 @@ class TerraVoiceTTS:
             spoken_text = raw_text
             voice = self.voice_en
 
+        # Tune Tamil/Tanglish prosody for warmer, friendlier, clearer articulation
+        rate = modulation["rate"]
+        pitch = modulation["pitch"]
+        if voice == self.voice_ta:
+            if modulation["emotion"] in ("happy", "sweet", "playful"):
+                rate = "-1%"
+                pitch = "+4Hz"
+            elif modulation["emotion"] in ("caring", "calm"):
+                rate = "-5%"
+                pitch = "+2Hz"
+            else:
+                rate = "-3%"
+                pitch = "+3Hz"
+
         # 4. Completely strip all emojis and symbols from spoken audio
         cleaned = EMOJI_PATTERN.sub("", spoken_text)
 
@@ -266,17 +290,18 @@ class TerraVoiceTTS:
         cleaned = re.sub(r"[\*#_`~>\[\]]", "", cleaned)
         cleaned = re.sub(r"http\S+", "link", cleaned)
 
-        # 6. Smooth natural punctuation without jarring "..." pauses
+        # 6. Smooth natural punctuation & gentle expressive pauses
         cleaned = re.sub(r"\.{2,}", ".", cleaned)
         cleaned = re.sub(r"!{2,}", "!", cleaned)
         cleaned = re.sub(r"\?{2,}", "?", cleaned)
+        cleaned = re.sub(r"\b(ஆவ்வ்|ஐயோ|அச்சச்சோ|பாவம்ல|ஓஹோ|யேய்ய்)\s+", r"\1, ", cleaned)
         cleaned = re.sub(r"\s*,\s*", ", ", cleaned)
         cleaned = re.sub(r"\s+", " ", cleaned).strip()
 
         if not cleaned:
             cleaned = "Hello!"
 
-        return cleaned, voice, modulation["rate"], modulation["pitch"], modulation["emotion"]
+        return cleaned, voice, rate, pitch, modulation["emotion"]
 
     async def synthesize_to_file(self, text: str, output_path: Optional[str] = None) -> str:
         """
