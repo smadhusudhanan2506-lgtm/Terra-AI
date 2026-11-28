@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+.vite/
+
+# Environment & Secrets
+.env
+.env.local
+
+# Databases & Local Runtime Caches
+memory/*.db
+rag/*.db
+voice/cache/*.mp3
+voice/cache/*.wav
+voice/cache/uploads/
+voice/custom_samples/*.mp3
+voice/custom_samples/*.wav
+*.mp3
+*.wav
+
+# OS / IDE
+.DS_Store
+Thumbs.db

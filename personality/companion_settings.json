@@ -1,0 +1,7 @@
+{
+  "humor_level": 0.85,
+  "empathy_level": 0.95,
+  "playfulness_level": 0.85,
+  "proactive_greetings": true,
+  "preferred_language": "auto"
+}

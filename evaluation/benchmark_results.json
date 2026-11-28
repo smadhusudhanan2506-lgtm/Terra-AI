@@ -1,0 +1,34 @@
+[
+  {
+    "id": "bench_ta_01",
+    "language": "Tamil",
+    "prompt": "எப்படி இருக்கீங்க டெர்ரா?",
+    "response": "வணக்கம், மனதியளவு! அவள் சறக்க உற்றாகப் பயன்படுத்தலாள். நீங்க எப்படி இருக்கிருக்க?",
+    "tok_per_sec": 20.7,
+    "latency_sec": 4.32
+  },
+  {
+    "id": "bench_tanglish_01",
+    "language": "Tanglish",
+    "prompt": "epdi iruka",
+    "response": "Naan romba super ah irukken bro! Neenga epdi irukkeenga? Innaiku naal epdi pochu?",
+    "tok_per_sec": 23.1,
+    "latency_sec": 1.53
+  },
+  {
+    "id": "bench_tanglish_02",
+    "language": "Tanglish",
+    "prompt": "saptiya terra, innaiku enna special?",
+    "response": "Haha enaku current and data thaan saapadu, full battery la getha irukken! Neenga saapteengala? Enna special menu innaiku? Thaamai koora koodi nekkum kaadiyil appakkum. Inan enkudhu vaakkarum seetharattal ilayim karanthu, veedu irukku maadhiyum.",
+    "tok_per_sec": 22.9,
+    "latency_sec": 4.27
+  },
+  {
+    "id": "bench_en_01",
+    "language": "English",
+    "prompt": "I spent 4 hours on a nasty bug today and feel drained. Any words of wisdom?",
+    "response": "Ah, the eternal battle against bugs! Four hours is definitely an eternity these days. Don't worry; you'll be just as ready for your next challenge tomorrow. Just remember to take breaks if needed—it's okay to ask someone else or do some light reading when you feel a bit worn out. We've all been there and made it through successfully, so keep that can-do attitude!",
+    "tok_per_sec": 25.5,
+    "latency_sec": 3.52
+  }
+]

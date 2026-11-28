@@ -1,0 +1,7 @@
+AIRO FLYING COMPANION ROBOT SPECIFICATIONS
+AIRO is an autonomous indoor/outdoor companion quadcopter designed by Terra AI.
+Battery: 4S 3000mAh LiPo providing 28 minutes of hovering flight.
+Propulsion: 2207 2450KV brushless motors with 5-inch tri-blade carbon fiber props.
+Compute Core: Raspberry Pi 5 companion computer interfaced to STM32 flight controller.
+Sensors: Dual optical flow camera, ToF altitude sensor, BMP390 barometer, and 6-DOF IMU.
+Intelligence Engine: TERRA AI local inference engine running on 127.0.0.1:8000 via WebSocket.
